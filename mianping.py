@@ -1,8 +1,12 @@
 """面评生成：结构对齐深澜面评 —— 一、简历(嵌原始简历文件) / 二、AI初筛(按岗位标准包评分) / 三、面试评价。
 评分尺子＝HR知识库里对应岗位的胜任力模型(AI面评文档)，实时读取，知识库改了自动跟上。
 HR 在进度表人工校正岗位后，resync() 自动改面评标题+按新岗位标准包重打AI初筛分(三、面试评价不动)。"""
+import logging
+
 import doubao
 import standards
+
+log = logging.getLogger("mianping")
 
 
 def _h3(t):
@@ -80,8 +84,8 @@ def generate(fs, name, position, fields, resume_data=None, resume_name="简历.p
     if resume_data:
         try:
             fs.insert_file_block(did, 2, resume_name, resume_data)
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("面评文档简历嵌入失败 doc=%s file=%s: %s", did, resume_name, e)
     # 开组织内可编辑：应用建的文档默认只应用是 owner，HR 打不开/改不了，这里放开给公司同事
     try:
         fs.set_doc_org_editable(did)
