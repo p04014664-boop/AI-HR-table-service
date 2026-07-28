@@ -294,8 +294,12 @@ class Feishu:
         editors = tuple(dict.fromkeys(x for x in editor_ids if x and x not in managers))
         for member_id in managers:
             self.add_doc_member(doc_id, member_id, "full_access")
+        failed_editors = []
         for member_id in editors:
-            self.add_doc_member(doc_id, member_id, "edit")
+            try:
+                self.add_doc_member(doc_id, member_id, "edit")
+            except Exception as e:
+                failed_editors.append((member_id, str(e)))
         r = requests.patch(
             f"{BASE}/drive/v1/permissions/{doc_id}/public",
             headers=self._h(), params={"type": "docx"},
@@ -305,7 +309,7 @@ class Feishu:
         ).json()
         if r.get("code") != 0:
             raise RuntimeError(f"收紧面评权限: {r.get('code')} {r.get('msg')}")
-        return True
+        return failed_editors
 
     def upload_media(self, filename, data, parent_node):
         """上传文件到某个多维表格(bitable_file)，返回 file_token，可写进附件字段。"""

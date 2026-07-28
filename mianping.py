@@ -101,7 +101,10 @@ def generate(fs, name, position, fields, resume_data=None, resume_name="简历.p
     # 秒聘保留 owner；三位 HR 管理人可管理；对应面试官可编辑；其他人默认无权限。
     # 权限失败必须让本次生成失败，不能静默留下“组织内可编辑”的候选人敏感信息。
     from config import cfg
-    fs.set_mianping_permissions(did, cfg.MIANPING_MANAGERS, editor_ids)
+    failed_editors = fs.set_mianping_permissions(did, cfg.MIANPING_MANAGERS, editor_ids)
+    for editor_id, error in failed_editors:
+        log.warning("面评文档面试官授权失败 doc=%s interviewer=%s: %s",
+                    did, editor_id, error)
     return url
 
 
