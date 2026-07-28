@@ -96,14 +96,13 @@ class TranscriptVerificationTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("周文达", reason)
 
-    def test_wrong_interviewer_is_blocked(self):
-        ok, reason = rules._verify_transcript_owner(
+    def test_blank_interviewer_speaker_still_passes(self):
+        ok, _ = rules._verify_transcript_owner(
             "周文达", "周子杰",
             "文字记录:线上面试-后端开发-周文达",
-            "@高原 10:00\n你好\n@周文达 10:01\n你好",
+            " 10:00\n你好\n@周文达 10:01\n你好",
         )
-        self.assertFalse(ok)
-        self.assertIn("周子杰", reason)
+        self.assertTrue(ok)
 
 
 if __name__ == "__main__":

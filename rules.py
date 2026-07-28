@@ -813,8 +813,8 @@ def _verify_transcript_owner(name, interviewer, title, transcript, interview_ms=
         transcript)
     if not candidate_hit:
         return False, f"标题和说话人标记均未出现候选人全名「{name}」"
-    if interviewer and interviewer not in title and interviewer not in transcript:
-        return False, f"标题和正文均未出现表格一面面试官「{interviewer}」"
+    # 妙记常把组织者/面试官显示为空白说话人，不能用“正文必须出现面试官姓名”做硬门槛。
+    # interviewer 参数只用于调用语义说明；一面标题始终从表格人员字段取，不从逐字稿猜。
     if interview_ms:
         md = re.search(r"(\d{4})年(\d{1,2})月(\d{1,2})日", title)
         if md:
@@ -823,7 +823,7 @@ def _verify_transcript_owner(name, interviewer, title, transcript, interview_ms=
                 int(interview_ms) / 1000).date()
             if abs((doc_day - interview_day).days) > 3:
                 return False, f"文档日期 {doc_day} 与一面日期 {interview_day} 相差超过3天"
-    return True, "候选人、面试官及日期校验通过"
+    return True, "候选人及日期校验通过；面试官取表格字段"
 
 
 def _interview_ms(f):
