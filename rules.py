@@ -22,6 +22,20 @@ def _cell(v):
     return v if isinstance(v, str) else ""
 
 
+def _doc_link(v):
+    """飞书链接字段 → 可解析的文档链接；优先 link/token，避免只拿到展示文本。"""
+    rows = v if isinstance(v, list) else [v]
+    for row in rows:
+        if isinstance(row, dict):
+            if row.get("link"):
+                return row["link"].strip()
+            if row.get("token"):
+                return f"https://juzihudong.feishu.cn/docx/{row['token']}"
+        elif isinstance(row, str) and _RE_DOC.search(row):
+            return row.strip()
+    return ""
+
+
 def _people(v):
     """人员字段 → (open_id列表, 姓名列表)。姓名只取表格字段，不从逐字稿猜。"""
     rows = v if isinstance(v, list) else []
@@ -540,7 +554,7 @@ def rule9_interview_eval(records):
         # 首次运行:把所有已有逐字稿链接的行全部登记为已处理,零动作(存量是以前人工处理完的)
         n = 0
         for r in records:
-            link = _cell(r["fields"].get("逐字稿链接")).strip()
+            link = _doc_link(r["fields"].get("逐字稿链接"))
             if link:
                 evaled[r["record_id"]] = link
                 n += 1
@@ -552,7 +566,7 @@ def rule9_interview_eval(records):
     for r in records:
         rid = r["record_id"]
         f = r["fields"]
-        link = _cell(f.get("逐字稿链接")).strip()
+        link = _doc_link(f.get("逐字稿链接"))
         if not link or evaled.get(rid) == link:
             continue
         name, pos = _cell(f.get("姓名")), _cell(f.get("岗位"))
@@ -616,7 +630,7 @@ def rule9_interview_eval(records):
             log.warning(f"规则⑨ {name} 打分失败: {e}")
             continue
         # 面评文档:字段里是链接就直接写;是深澜文本/为空就现建一份再写
-        mp = _cell(f.get("面试评价"))
+        mp = _doc_link(f.get("面试评价"))
         dm = _RE_DOC.search(mp)
         try:
             if dm:
@@ -663,7 +677,7 @@ def rule4_position_correction(records):
         if "手动简历·AI解析" not in _cell(f.get("备忘录")):
             continue
         name, pos = _cell(f.get("姓名")), _cell(f.get("岗位"))
-        url = _cell(f.get("面试评价"))
+        url = _doc_link(f.get("面试评价"))
         if not (name and pos and "/docx/" in url):
             continue
         doc_id = url.rstrip("/").split("/docx/")[-1].split("?")[0]
@@ -856,7 +870,7 @@ def rule10_collect_transcript(records):
         for r in records:
             f = r["fields"]
             past = (_interview_ms(f) or 0) and _interview_ms(f) < now_ms
-            if _cell(f.get("逐字稿链接")).strip() or past:
+            if _doc_link(f.get("逐字稿链接")) or past:
                 done[r["record_id"]] = "SEED"
                 n += 1
         state["transcript_seeded"] = True
@@ -866,7 +880,7 @@ def rule10_collect_transcript(records):
     n = 0
     for r in records:
         rid, f = r["record_id"], r["fields"]
-        if rid in done or _cell(f.get("逐字稿链接")).strip():
+        if rid in done or _doc_link(f.get("逐字稿链接")):
             continue
         name = _cell(f.get("姓名"))
         t_ms = _interview_ms(f)

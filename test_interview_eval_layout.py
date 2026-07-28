@@ -77,6 +77,24 @@ class LayoutTest(unittest.TestCase):
 
 
 class TranscriptVerificationTest(unittest.TestCase):
+    def test_base_link_field_prefers_actual_link_over_display_text(self):
+        value = [{
+            "link": "https://juzihudong.feishu.cn/docx/BRaBdcrFtouEqnx2nxncJta3nAe?from=from_copylink",
+            "text": "文字记录：线上面试-政务售后-陈豪青 2026年7月27日",
+            "token": "BRaBdcrFtouEqnx2nxncJta3nAe",
+        }]
+        self.assertEqual(
+            rules._doc_link(value),
+            "https://juzihudong.feishu.cn/docx/BRaBdcrFtouEqnx2nxncJta3nAe?from=from_copylink",
+        )
+
+    def test_base_link_field_can_fall_back_to_token(self):
+        value = [{"text": "文字记录", "token": "BRaBdcrFtouEqnx2nxncJta3nAe"}]
+        self.assertEqual(
+            rules._doc_link(value),
+            "https://juzihudong.feishu.cn/docx/BRaBdcrFtouEqnx2nxncJta3nAe",
+        )
+
     def test_matching_candidate_interviewer_and_date_passes(self):
         day = datetime.datetime(2026, 7, 28).timestamp() * 1000
         ok, _ = rules._verify_transcript_owner(
