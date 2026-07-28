@@ -69,6 +69,9 @@ class LayoutTest(unittest.TestCase):
             blocks[0]["text"]["elements"][0]["text_run"]
             ["text_element_style"]["bold"]
         )
+        self.assertFalse(any(
+            "下一轮建议" in mianping._block_text(block) for block in blocks
+        ))
 
     def test_interviewer_is_read_only_from_table_people_field(self):
         ids, names = rules._people([{"id": "ou_1", "name": "周子杰"}])

@@ -166,7 +166,6 @@ def render_round_eval(e, round_name):
     v = str(e.get("补充判断", "") or "").strip()
     if v:
         blocks.extend([_h4("补充判断"), _p(v)])
-    blocks += _section_list("下一轮建议重点验证的问题", e.get("下一轮建议"))
     return blocks
 
 
