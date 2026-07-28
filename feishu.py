@@ -272,16 +272,39 @@ class Feishu:
         if r.get("code") != 0:
             raise RuntimeError(f"发群消息: {r.get('code')} {r.get('msg')}")
 
-    def set_doc_org_editable(self, doc_id):
-        """把 docx 设为「组织内可编辑」——应用建的文档默认只有应用是 owner，
-        HR 打不开也改不了，放开后公司同事拿到链接就能编辑。"""
-        r = requests.patch(
-            f"{BASE}/drive/v2/permissions/{doc_id}/public",
-            headers=self._h(), params={"type": "docx"},
-            json={"link_share_entity": "tenant_editable"}, timeout=30,
+    def add_doc_member(self, doc_id, member_id, perm):
+        """给应用拥有的 docx 增加指定协作者。管理人和面试官均使用秒聘应用命名空间的 open_id。"""
+        member_type = "email" if "@" in member_id else "openid"
+        r = requests.post(
+            f"{BASE}/drive/v1/permissions/{doc_id}/members",
+            headers=self._h(), params={"type": "docx", "need_notification": "false"},
+            json={"member_type": member_type, "member_id": member_id,
+                  "perm": perm, "type": "user"}, timeout=30,
         ).json()
         if r.get("code") != 0:
-            raise RuntimeError(f"设权限: {r.get('code')} {r.get('msg')}")
+            raise RuntimeError(f"加文档协作者({member_id}/{perm}): {r.get('code')} {r.get('msg')}")
+        return True
+
+    def set_mianping_permissions(self, doc_id, manager_ids=(), editor_ids=()):
+        """面评最小权限：指定 HR 可管理、对应面试官可编辑，关闭组织内链接共享。
+
+        顺序必须先加人、再关公开链接；任何加人失败都不收紧，避免把 HR 锁在文档外。
+        """
+        managers = tuple(dict.fromkeys(x for x in manager_ids if x))
+        editors = tuple(dict.fromkeys(x for x in editor_ids if x and x not in managers))
+        for member_id in managers:
+            self.add_doc_member(doc_id, member_id, "full_access")
+        for member_id in editors:
+            self.add_doc_member(doc_id, member_id, "edit")
+        r = requests.patch(
+            f"{BASE}/drive/v1/permissions/{doc_id}/public",
+            headers=self._h(), params={"type": "docx"},
+            json={"link_share_entity": "closed", "external_access": False,
+                  "invite_external": False, "share_entity": "only_full_access",
+                  "security_entity": "only_full_access"}, timeout=30,
+        ).json()
+        if r.get("code") != 0:
+            raise RuntimeError(f"收紧面评权限: {r.get('code')} {r.get('msg')}")
         return True
 
     def upload_media(self, filename, data, parent_node):

@@ -17,7 +17,10 @@ for r in fs.list_records(cfg.PROG_APP, cfg.PROG_TABLE):
     name = _cell(f.get("姓名"))
     data = fs.download_attachment(att[0])
     fields, way = resume.extract_fields(data, att[0].get("name", ""))
+    editors = [x.get("id") for x in (f.get("一面面试官") or [])
+               if isinstance(x, dict) and x.get("id")]
     url = mianping.generate(fs, name or fields.get("姓名", ""), _cell(f.get("岗位")),
-                            fields, data, att[0].get("name", "简历.pdf"))
+                            fields, data, att[0].get("name", "简历.pdf"),
+                            editor_ids=editors)
     fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, r["record_id"], {"面试评价": url})
     log.info(f"✅ {name or fields.get('姓名', '?')}（{_cell(f.get('岗位')) or '岗位待定'}）面评: {url}")

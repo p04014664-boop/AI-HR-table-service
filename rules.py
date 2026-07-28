@@ -55,8 +55,13 @@ def _save_state(s):
 
 def _enrich_candidate(rid, name, f, opts, phone_written):
     """后台补全(不阻塞秒建——玄玄最高优先级:记录先出现,解析动作滞后补):
-    ①豆包判岗位(~9s)→回填 岗位/大类/渠道 + 面评标题岗位对齐 ②解析简历补身份/手机 ③搬简历附件。"""
+    ①豆包判岗位(~9s)→回填 岗位/大类/渠道 ②解析简历补身份/手机 ③搬简历附件
+    ④统一由秒聘新建正式面评，AI-HR原面评只保留为来源链接。"""
     positions, categories, channels, screen = opts
+    mp_raw = f.get("面评")
+    source_eval_url = (mp_raw[0].get("link")
+                       if isinstance(mp_raw, list) and mp_raw and isinstance(mp_raw[0], dict)
+                       else "")
     # ① 岗位判定(豆包慢动作,之前卡在建档主路径导致进表要10秒;挪到这里,记录已先出现)
     patch = {}
     try:
@@ -69,15 +74,6 @@ def _enrich_candidate(rid, name, f, opts, phone_written):
             patch["岗位大类"] = j["大类"]
         if j.get("渠道") in channels:
             patch["渠道"] = j["渠道"]
-        # 面评标题岗位对齐(玄玄需求):深澜面评标题用BOSS岗位名,换成我们的标准岗位;链接保留
-        mp_raw = f.get("面评")
-        mp = _cell(mp_raw)
-        link = mp_raw[0].get("link") if isinstance(mp_raw, list) and mp_raw and isinstance(mp_raw[0], dict) else ""
-        std_pos = patch.get("岗位") or "岗位待定"
-        if link:  # 标准标题 + 链接(飞书文本字段URL自动识别可点)
-            patch["面试评价"] = f"面试评价-{std_pos}-{name}\n{link}"
-        elif mp:
-            patch["面试评价"] = mp
         if patch and not cfg.DRY_RUN:
             fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, patch)
         log.info(f"  ✅ 岗位后台回填: {name} 岗位={patch.get('岗位', '?')}")
@@ -85,27 +81,41 @@ def _enrich_candidate(rid, name, f, opts, phone_written):
         log.warning(f"  {name} 岗位判定后台补全失败: {e}")
     # ② 简历解析(补身份/手机)+ ③ 搬附件
     att = f.get("简历") if isinstance(f.get("简历"), list) else None
-    if not att:
-        return
-    try:
-        data = fs.download_attachment(att[0])
-        fields, way = resume.extract_fields(data, att[0].get("name", ""))
-        upd = {}
-        shen = fields.get("是否应届生", "")
-        if shen in ("应届生", "非应届生"):
-            upd["候选人身份"] = shen
-        if not phone_written and fields.get("手机号"):
-            upd["联系方式"] = fields["手机号"]
-        if upd:
-            fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, upd)
+    data, fields, way = None, {}, "无简历附件"
+    if att:
         try:
-            tok = fs.upload_media(att[0].get("name", "简历.pdf"), data, cfg.PROG_APP)
-            fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"简历": [{"file_token": tok}]})
+            data = fs.download_attachment(att[0])
+            fields, way = resume.extract_fields(data, att[0].get("name", ""))
+            upd = {}
+            shen = fields.get("是否应届生", "")
+            if shen in ("应届生", "非应届生"):
+                upd["候选人身份"] = shen
+            if not phone_written and fields.get("手机号"):
+                upd["联系方式"] = fields["手机号"]
+            if upd:
+                fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, upd)
+            try:
+                tok = fs.upload_media(att[0].get("name", "简历.pdf"), data, cfg.PROG_APP)
+                fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"简历": [{"file_token": tok}]})
+            except Exception as e:
+                log.warning(f"  {name} 简历附件搬运失败(需 drive 上传权限): {e}")
+            log.info(f"  ✅ 规则①后台补全: {name} 身份={shen or '?'} ({way})")
         except Exception as e:
-            log.warning(f"  {name} 简历附件搬运失败(需 drive 上传权限): {e}")
-        log.info(f"  ✅ 规则①后台补全: {name} 身份={shen or '?'} ({way})")
+            log.warning(f"  {name} 简历后台补全失败: {e}")
+    try:
+        prog = fs.get_record(cfg.PROG_APP, cfg.PROG_TABLE, rid) or {}
+        pf = prog.get("fields", {})
+        editors = [x.get("id") for x in (pf.get("一面面试官") or [])
+                   if isinstance(x, dict) and x.get("id")]
+        std_pos = patch.get("岗位") or _cell(pf.get("岗位")) or "岗位待定"
+        fname = att[0].get("name", "简历.pdf") if att else "简历.pdf"
+        url = mianping.generate(
+            fs, name, std_pos, fields or f, data, fname, editor_ids=editors,
+            source_eval_url=source_eval_url)
+        fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"面试评价": url})
+        log.info(f"  ✅ 秒聘正式面评已新建: {name} → {url}")
     except Exception as e:
-        log.warning(f"  {name} 简历后台补全失败: {e}")
+        log.warning(f"  {name} 秒聘正式面评新建失败: {e}")
 
 
 # 字段选项 60s 缓存(每轮 rule1 都取会拖慢;选项极少变)
@@ -602,7 +612,9 @@ def rule9_interview_eval(records):
                         fr, _ = resume.extract_fields(data, fname)  # 现建文档时重解析简历,初筛才有真材料
                     except Exception:
                         pass
-                url = mianping.generate(fs, name, pos, fr, data, fname)
+                editors = [x.get("id") for x in (f.get("一面面试官") or [])
+                           if isinstance(x, dict) and x.get("id")]
+                url = mianping.generate(fs, name, pos, fr, data, fname, editor_ids=editors)
                 fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"面试评价": url})
                 did = _RE_DOC.search(url).group(1)
             where = mianping.insert_round_eval(fs, did, "一面", text)
@@ -708,9 +720,12 @@ def rule3_manual_resume(records):
         # 生成面评文档（手动简历没深澜面评，豆包按模板生成一份）；pos_hint 让管培生等分方向选对标准包
         if not cfg.DRY_RUN:
             try:
-                rec["面试评价"] = mianping.generate(fs, rec.get("姓名", ""), rec.get("岗位", ""),
-                                                fields, data, att[0].get("name", "简历.pdf"),
-                                                position_hint=pos_hint)
+                editors = [x.get("id") for x in (f.get("一面面试官") or [])
+                           if isinstance(x, dict) and x.get("id")]
+                rec["面试评价"] = mianping.generate(
+                    fs, rec.get("姓名", ""), rec.get("岗位", ""), fields, data,
+                    att[0].get("name", "简历.pdf"), position_hint=pos_hint,
+                    editor_ids=editors)
             except Exception as e:
                 log.warning(f"面评生成失败: {e}")
         log.info(f"手动简历解析({way}): {fields.get('姓名', '?')} 手机={fields.get('手机号', '')} 身份={fields.get('是否应届生', '')}")
