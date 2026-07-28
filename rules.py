@@ -55,7 +55,7 @@ def _save_state(s):
 
 def _enrich_candidate(rid, name, f, opts, phone_written):
     """后台补全(不阻塞秒建——玄玄最高优先级:记录先出现,解析动作滞后补):
-    ①豆包判岗位(~9s)→回填 岗位/大类/渠道 ②解析简历补身份/手机 ③搬简历附件
+    ①豆包判岗位(~9s)→回填 岗位/大类；渠道固定为 AI-HR ②解析简历补身份/手机 ③搬简历附件
     ④统一由秒聘新建正式面评，AI-HR原面评只保留为来源链接。"""
     positions, categories, channels, screen = opts
     mp_raw = f.get("面评")
@@ -72,8 +72,8 @@ def _enrich_candidate(rid, name, f, opts, phone_written):
             patch["岗位"] = j["岗位"]
         if j.get("大类") in categories:
             patch["岗位大类"] = j["大类"]
-        if j.get("渠道") in channels:
-            patch["渠道"] = j["渠道"]
+        # AI-HR 是候选人进入招聘进度表的真实入口，不能被简历来源或模型判断覆盖。
+        patch["渠道"] = "AI-HR"
         if patch and not cfg.DRY_RUN:
             fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, patch)
         log.info(f"  ✅ 岗位后台回填: {name} 岗位={patch.get('岗位', '?')}")
@@ -186,7 +186,7 @@ def _do_sync(full, opts, interviewer, cid, f):
     concl = _cell(f.get("AI HR结论"))
     if interviewer is None:
         interviewer = (full.get("last_modified_by") or {}).get("id")
-    rec = {"姓名": name, "备忘录": "AI约面同步"}
+    rec = {"姓名": name, "备忘录": "AI约面同步", "渠道": "AI-HR"}
     if phone:
         rec["联系方式"] = phone
     if "通过" in concl and "通过" in screen:
