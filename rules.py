@@ -22,6 +22,28 @@ def _cell(v):
     return v if isinstance(v, str) else ""
 
 
+def _doc_link(v):
+    """飞书链接字段 → 可解析的文档链接；优先 link/token，避免只拿到展示文本。"""
+    rows = v if isinstance(v, list) else [v]
+    for row in rows:
+        if isinstance(row, dict):
+            if row.get("link"):
+                return row["link"].strip()
+            if row.get("token"):
+                return f"https://juzihudong.feishu.cn/docx/{row['token']}"
+        elif isinstance(row, str) and _RE_DOC.search(row):
+            return row.strip()
+    return ""
+
+
+def _people(v):
+    """人员字段 → (open_id列表, 姓名列表)。姓名只取表格字段，不从逐字稿猜。"""
+    rows = v if isinstance(v, list) else []
+    ids = [x.get("id") for x in rows if isinstance(x, dict) and x.get("id")]
+    names = [x.get("name") for x in rows if isinstance(x, dict) and x.get("name")]
+    return ids, names
+
+
 def _load_state():
     if os.path.exists(cfg.STATE_FILE):
         try:
@@ -105,12 +127,12 @@ def _enrich_candidate(rid, name, f, opts, phone_written):
     try:
         prog = fs.get_record(cfg.PROG_APP, cfg.PROG_TABLE, rid) or {}
         pf = prog.get("fields", {})
-        editors = [x.get("id") for x in (pf.get("一面面试官") or [])
-                   if isinstance(x, dict) and x.get("id")]
+        editors, editor_names = _people(pf.get("一面面试官"))
         std_pos = patch.get("岗位") or _cell(pf.get("岗位")) or "岗位待定"
         fname = att[0].get("name", "简历.pdf") if att else "简历.pdf"
         url = mianping.generate(
-            fs, name, std_pos, fields or f, data, fname, editor_ids=editors,
+            fs, name, std_pos, fields or f, data, fname,
+            editor_ids=editors, editor_names=editor_names,
             source_eval_url=source_eval_url)
         fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"面试评价": url})
         log.info(f"  ✅ 秒聘正式面评已新建: {name} → {url}")
@@ -532,7 +554,7 @@ def rule9_interview_eval(records):
         # 首次运行:把所有已有逐字稿链接的行全部登记为已处理,零动作(存量是以前人工处理完的)
         n = 0
         for r in records:
-            link = _cell(r["fields"].get("逐字稿链接")).strip()
+            link = _doc_link(r["fields"].get("逐字稿链接"))
             if link:
                 evaled[r["record_id"]] = link
                 n += 1
@@ -544,10 +566,15 @@ def rule9_interview_eval(records):
     for r in records:
         rid = r["record_id"]
         f = r["fields"]
-        link = _cell(f.get("逐字稿链接")).strip()
+        link = _doc_link(f.get("逐字稿链接"))
         if not link or evaled.get(rid) == link:
             continue
         name, pos = _cell(f.get("姓名")), _cell(f.get("岗位"))
+        interviewer_ids, interviewer_names = _people(f.get("一面面试官"))
+        if len(interviewer_names) != 1:
+            log.warning(f"规则⑨ {name}：一面面试官应且只能选 1 人，当前={interviewer_names}，暂停生成")
+            continue
+        interviewer_name = interviewer_names[0]
         m = _RE_DOC.search(link)
         if not m:
             if evaled.get(rid) != f"BAD:{link}":
@@ -556,10 +583,11 @@ def rule9_interview_eval(records):
                 _save_state(state)
             continue
         try:
-            transcript = _read_transcript(m.group(1))
+            transcript_title, transcript = _read_transcript_meta(m.group(1))
         except Exception:
             try:  # wiki 链接:先换 obj_token 再读
-                transcript = fs.read_doc_content(fs.wiki_obj_token(m.group(1)))
+                obj = fs.wiki_obj_token(m.group(1))
+                transcript_title, transcript = _read_transcript_meta(obj)
             except Exception as e:
                 log.warning(f"规则⑨ {name} 逐字稿读取失败: {e}")
                 continue
@@ -567,6 +595,11 @@ def rule9_interview_eval(records):
             log.warning(f"规则⑨ {name} 逐字稿内容过短({len(transcript)}字),跳过")
             evaled[rid] = link
             _save_state(state)
+            continue
+        matched, reason = _verify_transcript_owner(
+            name, interviewer_name, transcript_title, transcript, _interview_ms(f))
+        if not matched:
+            log.warning(f"规则⑨ {name} 逐字稿归属校验失败：{reason}；不生成面评")
             continue
         shell = standards.prompt_shell(fs)
         if not shell.strip():
@@ -586,7 +619,7 @@ def rule9_interview_eval(records):
                   '{"结论":"","一句话总结":"","优点":[],"缺点":[],"基本信息":"","求职进展":"",'
                   '"求职期望":"","工作情况":"","个人情况":"","总分":0,'
                   '"分项打分":[{"维度":"","得分":0,"满分":0,"简评":""}],'
-                  '"补充判断":"","下一轮建议":[]}')
+                  '"补充判断":""}')
         if cfg.DRY_RUN:
             log.info(f"[DRY] 规则⑨面后面评: {name}")
             evaled[rid] = link
@@ -597,7 +630,7 @@ def rule9_interview_eval(records):
             log.warning(f"规则⑨ {name} 打分失败: {e}")
             continue
         # 面评文档:字段里是链接就直接写;是深澜文本/为空就现建一份再写
-        mp = _cell(f.get("面试评价"))
+        mp = _doc_link(f.get("面试评价"))
         dm = _RE_DOC.search(mp)
         try:
             if dm:
@@ -612,12 +645,13 @@ def rule9_interview_eval(records):
                         fr, _ = resume.extract_fields(data, fname)  # 现建文档时重解析简历,初筛才有真材料
                     except Exception:
                         pass
-                editors = [x.get("id") for x in (f.get("一面面试官") or [])
-                           if isinstance(x, dict) and x.get("id")]
-                url = mianping.generate(fs, name, pos, fr, data, fname, editor_ids=editors)
+                url = mianping.generate(
+                    fs, name, pos, fr, data, fname,
+                    editor_ids=interviewer_ids, editor_names=interviewer_names)
                 fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"面试评价": url})
                 did = _RE_DOC.search(url).group(1)
-            where = mianping.insert_round_eval(fs, did, "一面", text)
+            where = mianping.insert_round_eval(
+                fs, did, "一面", text, interviewer_name=interviewer_name)
             log.info(f"✅ 规则⑨ {name} 一面AI面评已写入面评文档({where})，未发群(反馈形式待定)")
             evaled[rid] = link
             done += 1
@@ -643,7 +677,7 @@ def rule4_position_correction(records):
         if "手动简历·AI解析" not in _cell(f.get("备忘录")):
             continue
         name, pos = _cell(f.get("姓名")), _cell(f.get("岗位"))
-        url = _cell(f.get("面试评价"))
+        url = _doc_link(f.get("面试评价"))
         if not (name and pos and "/docx/" in url):
             continue
         doc_id = url.rstrip("/").split("/docx/")[-1].split("?")[0]
@@ -720,12 +754,11 @@ def rule3_manual_resume(records):
         # 生成面评文档（手动简历没深澜面评，豆包按模板生成一份）；pos_hint 让管培生等分方向选对标准包
         if not cfg.DRY_RUN:
             try:
-                editors = [x.get("id") for x in (f.get("一面面试官") or [])
-                           if isinstance(x, dict) and x.get("id")]
+                editors, editor_names = _people(f.get("一面面试官"))
                 rec["面试评价"] = mianping.generate(
                     fs, rec.get("姓名", ""), rec.get("岗位", ""), fields, data,
                     att[0].get("name", "简历.pdf"), position_hint=pos_hint,
-                    editor_ids=editors)
+                    editor_ids=editors, editor_names=editor_names)
             except Exception as e:
                 log.warning(f"面评生成失败: {e}")
         log.info(f"手动简历解析({way}): {fields.get('姓名', '?')} 手机={fields.get('手机号', '')} 身份={fields.get('是否应届生', '')}")
@@ -765,6 +798,48 @@ def _read_transcript(doc_id):
     return fs.read_doc_content(doc_id)
 
 
+def _read_transcript_meta(doc_id):
+    """读逐字稿标题+正文；归属校验必须同时使用，不能只看“链接能打开”。"""
+    global _fu
+    try:
+        if _fu is None:
+            from feishu_user import FeishuUser
+            _fu = FeishuUser()
+        if _fu.authorized():
+            return _fu.doc_title(doc_id), _fu.read_doc(doc_id)
+    except Exception as e:
+        log.warning(f"用户身份读逐字稿标题/正文失败,回退app: {e}")
+    return fs.doc_title(doc_id), fs.read_doc_content(doc_id)
+
+
+def _verify_transcript_owner(name, interviewer, title, transcript, interview_ms=None):
+    """硬校验逐字稿归属。信息不足时宁可不评，不让面评串候选人。"""
+    import re
+    import datetime
+    name = (name or "").strip()
+    interviewer = (interviewer or "").strip()
+    title = title or ""
+    transcript = transcript or ""
+    if not name:
+        return False, "候选人姓名为空"
+    candidate_hit = name in title or re.search(
+        rf"(?:@|^|\n)\s*{re.escape(name)}(?:\s+\d{{1,2}}:\d{{2}}|\s*[:：])",
+        transcript)
+    if not candidate_hit:
+        return False, f"标题和说话人标记均未出现候选人全名「{name}」"
+    # 妙记常把组织者/面试官显示为空白说话人，不能用“正文必须出现面试官姓名”做硬门槛。
+    # interviewer 参数只用于调用语义说明；一面标题始终从表格人员字段取，不从逐字稿猜。
+    if interview_ms:
+        md = re.search(r"(\d{4})年(\d{1,2})月(\d{1,2})日", title)
+        if md:
+            doc_day = datetime.datetime(*map(int, md.groups())).date()
+            interview_day = datetime.datetime.fromtimestamp(
+                int(interview_ms) / 1000).date()
+            if abs((doc_day - interview_day).days) > 3:
+                return False, f"文档日期 {doc_day} 与一面日期 {interview_day} 相差超过3天"
+    return True, "候选人及日期校验通过；面试官取表格字段"
+
+
 def _interview_ms(f):
     """读【一面时间】为毫秒时间戳（字段可能是数字/字符串），拿不到返回 None。"""
     v = f.get("一面时间")
@@ -795,7 +870,7 @@ def rule10_collect_transcript(records):
         for r in records:
             f = r["fields"]
             past = (_interview_ms(f) or 0) and _interview_ms(f) < now_ms
-            if _cell(f.get("逐字稿链接")).strip() or past:
+            if _doc_link(f.get("逐字稿链接")) or past:
                 done[r["record_id"]] = "SEED"
                 n += 1
         state["transcript_seeded"] = True
@@ -805,7 +880,7 @@ def rule10_collect_transcript(records):
     n = 0
     for r in records:
         rid, f = r["record_id"], r["fields"]
-        if rid in done or _cell(f.get("逐字稿链接")).strip():
+        if rid in done or _doc_link(f.get("逐字稿链接")):
             continue
         name = _cell(f.get("姓名"))
         t_ms = _interview_ms(f)

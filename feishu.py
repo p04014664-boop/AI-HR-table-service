@@ -180,6 +180,14 @@ class Feishu:
             raise RuntimeError(f"read_doc: {r.get('code')} {r.get('msg')}")
         return r["data"]["content"]
 
+    def doc_title(self, doc_id):
+        """读取 docx 标题，用于逐字稿归属校验。"""
+        r = requests.get(f"{BASE}/docx/v1/documents/{doc_id}",
+                         headers=self._h(), timeout=20).json()
+        if r.get("code") != 0:
+            raise RuntimeError(f"doc_title: {r.get('code')} {r.get('msg')}")
+        return r["data"]["document"].get("title", "")
+
     def create_doc(self, title, blocks):
         """创建一篇 docx 文档并写入内容块，返回 (document_id, url)。blocks 见 docx 块结构。"""
         r = requests.post(f"{BASE}/docx/v1/documents", headers=self._h(),

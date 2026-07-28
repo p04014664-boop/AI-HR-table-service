@@ -115,6 +115,14 @@ class FeishuUser:
             raise RuntimeError(f"read_doc: {r.get('code')} {r.get('msg')}")
         return r["data"]["content"]
 
+    def doc_title(self, doc_token):
+        """用户身份读取 docx 标题，用于确认逐字稿属于哪位候选人。"""
+        r = requests.get(f"{AUTH}/docx/v1/documents/{doc_token}",
+                         headers=self._h(), timeout=20).json()
+        if r.get("code") != 0:
+            raise RuntimeError(f"doc_title: {r.get('code')} {r.get('msg')}")
+        return r["data"]["document"].get("title", "")
+
     def find_transcript(self, name, position="", interview_ms=None):
         """找某候选人这场面试的文字记录 → (title, token, url) 或 None。
         标题形如「文字记录:线上面试-{岗位}-{姓名} {YYYY年M月D日}」(岗位可能没有)。
