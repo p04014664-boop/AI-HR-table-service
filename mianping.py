@@ -1,6 +1,5 @@
-"""面评生成：结构对齐深澜面评 —— 一、简历(嵌原始简历文件) / 二、AI初筛(按岗位标准包评分) / 三、面试评价。
-评分尺子＝HR知识库里对应岗位的胜任力模型(AI面评文档)，实时读取，知识库改了自动跟上。
-HR 在进度表人工校正岗位后，resync() 自动改面评标题+按新岗位标准包重打AI初筛分(三、面试评价不动)。"""
+"""面评生成：严格对齐标准样板 MB6odBgeZovnNCx3TQ4cWGaIn9e。
+正文只保留：一、笔试题 / 二、简历 / 三、面试评价；面后内容按知识库最新标准生成。"""
 import logging
 
 import doubao
@@ -9,8 +8,16 @@ import standards
 log = logging.getLogger("mianping")
 
 
+def _h2(t):
+    return {"block_type": 4, "heading2": {"elements": [{"text_run": {"content": t}}]}}
+
+
 def _h3(t):
     return {"block_type": 5, "heading3": {"elements": [{"text_run": {"content": t}}]}}
+
+
+def _h4(t):
+    return {"block_type": 6, "heading4": {"elements": [{"text_run": {"content": t}}]}}
 
 
 def _p(t):
@@ -27,22 +34,40 @@ def _source_link(url):
     ]}}]
 
 
-def _ol(t):
-    """飞书原生有序列表块(自动编号——玄玄铁律:绝不手敲序号)。"""
-    return {"block_type": 13, "ordered": {"elements": [{"text_run": {"content": t or ""}}]}}
+def _bold_p(prefix, text=""):
+    elements = [{"text_run": {
+        "content": prefix or "",
+        "text_element_style": {"bold": True},
+    }}]
+    if text:
+        elements.append({"text_run": {"content": text}})
+    return {"block_type": 2, "text": {"elements": elements}}
 
 
-def _label_list(label, items):
-    """「标签:」一行 + 原生有序列表若干条。items 为空返回空列表。"""
+def _ul(t, bold_prefix=""):
+    """飞书原生无序列表；不在文本里手敲 '-'、'•' 或数字。"""
+    elements = []
+    if bold_prefix:
+        elements.append({"text_run": {
+            "content": bold_prefix,
+            "text_element_style": {"bold": True},
+        }})
+    if t:
+        elements.append({"text_run": {"content": t}})
+    return {"block_type": 12, "bullet": {"elements": elements}}
+
+
+def _section_list(label, items):
+    """标准样板：四级标题 + 飞书原生无序列表。"""
     items = [str(x).strip() for x in (items or []) if str(x).strip()]
     if not items:
         return []
-    return [_p(f"{label}：")] + [_ol(x) for x in items]
+    return [_h4(label)] + [_ul(x) for x in items]
 
 
 def _block_text(b):
     """取一个块的纯文本(标题块/文本块通用)。"""
-    for key in ("heading3", "heading2", "heading1", "text"):
+    for key in ("heading4", "heading3", "heading2", "heading1", "text", "bullet"):
         if key in b:
             return "".join(e.get("text_run", {}).get("content", "") for e in b[key].get("elements", []))
     return ""
@@ -74,25 +99,25 @@ def ai_section(fs, position, fields, position_hint=""):
         _h3("二、AI 初筛（简历-岗位匹配）"),
         _p(f"结论：{e.get('约面建议', '')} · 匹配度：{e.get('匹配度', '')}"),
     ]
-    blocks += _label_list("硬性门槛", e.get("硬性门槛"))
-    blocks += _label_list("匹配亮点", e.get("匹配亮点"))
-    blocks += _label_list("风险与缺口", e.get("风险与缺口"))
-    blocks += _label_list("面试需验证", e.get("面试需验证"))
+    blocks += _section_list("硬性门槛", e.get("硬性门槛"))
+    blocks += _section_list("匹配亮点", e.get("匹配亮点"))
+    blocks += _section_list("风险与缺口", e.get("风险与缺口"))
+    blocks += _section_list("面试需验证", e.get("面试需验证"))
     return blocks
 
 
 def generate(fs, name, position, fields, resume_data=None, resume_name="简历.pdf",
-             position_hint="", editor_ids=(), source_eval_url=""):
-    # 笔试节(玄玄需求13:00:面评第一部分加笔试,占位待后续补充)。放最前面——
-    # 不能夹在「二、AI初筛」和「三、面试评价」之间,否则 resync()岗位校正会把它当AI节吃掉。
-    blocks = [_h3("笔试（待补充）"),
-              _h3("一、简历")] + _source_link(source_eval_url) + \
-             ai_section(fs, position, fields, position_hint) + \
-             [_h3("三、面试评价"), _p("一面："), _p("二面："), _p("三面：")]
+             position_hint="", editor_ids=(), editor_names=(), source_eval_url=""):
+    interviewer = "、".join(str(x).strip() for x in editor_names if str(x).strip())
+    blocks = [_h2("一、笔试题"),
+              _h2("二、简历")] + _source_link(source_eval_url) + \
+             [_h2("三、面试评价"),
+              _h3(f"一面：{interviewer}" if interviewer else "一面："),
+              _h3("二面："), _h3("三面：")]
     title = f"面试评价-{position or 'xx岗位'}-{name or 'xxx'}"
     did, url = fs.create_doc(title, blocks)
 
-    # 把原始简历文件嵌到"一、简历"标题(现在 index 1:笔试[0]之后)之后
+    # 把原始简历文件嵌到「二、简历」之后。
     if resume_data:
         try:
             fs.insert_file_block(did, 2, resume_name, resume_data)
@@ -109,28 +134,43 @@ def generate(fs, name, position, fields, resume_data=None, resume_name="简历.p
 
 
 def render_round_eval(e, round_name):
-    """面后AI面评 → 飞书块(排版对齐玄玄给的示例:字段一行一段,列表用原生有序列表)。"""
-    blocks = [_p(f"结论：{e.get('结论', '')}"),
-              _p(f"一句话总结：{e.get('一句话总结', '')}")]
-    blocks += _label_list("优点", e.get("优点"))
-    blocks += _label_list("缺点", e.get("缺点"))
-    for k in ("基本信息", "求职进展", "求职期望", "工作情况", "个人情况"):
-        v = str(e.get(k, "") or "").strip()
-        if v:
-            blocks.append(_p(f"{k}：{v}"))
+    """按标准样板渲染：H4 小节、原生无序列表、结论/评分维度加粗。"""
+    blocks = [_bold_p(f"结论：{e.get('结论', '')}"),
+              _bold_p("一句话总结：", str(e.get("一句话总结", "") or ""))]
+    blocks += _section_list("优势", e.get("优点"))
+    blocks += _section_list("不足", e.get("缺点"))
+    section_map = (
+        ("基本信息", "基本信息", True),
+        ("求职进展", "求职动机", False),
+        ("求职期望", "求职预期", True),
+        ("工作情况", "工作情况", False),
+        ("个人情况", "个人情况", False),
+    )
+    for key, title, as_list in section_map:
+        v = e.get(key, "")
+        if isinstance(v, list):
+            items = v
+        else:
+            items = [str(v or "").strip()] if str(v or "").strip() else []
+        if not items:
+            continue
+        blocks.append(_h4(title))
+        blocks.extend([_ul(x) for x in items] if as_list else [_p("；".join(items))])
     dims = e.get("分项打分") or []
     if dims:
-        blocks.append(_p(f"总分{e.get('总分', '')}分，分项打分："))
+        blocks.append(_h4(f"总分{e.get('总分', '')}分，分项评分："))
         for d in dims[:8]:
-            blocks.append(_ol(f"{d.get('维度', '')}：{d.get('得分', '')}/{d.get('满分', '')}。{d.get('简评', '')}"))
+            prefix = f"{d.get('维度', '')}：{d.get('得分', '')}/{d.get('满分', '')}"
+            comment = str(d.get("简评", "") or "").strip()
+            blocks.append(_ul(f"\n{comment}" if comment else "", bold_prefix=prefix))
     v = str(e.get("补充判断", "") or "").strip()
     if v:
-        blocks.append(_p(f"补充判断：{v}"))
-    blocks += _label_list("下一轮建议重点验证", e.get("下一轮建议"))
+        blocks.extend([_h4("补充判断"), _p(v)])
+    blocks += _section_list("下一轮建议重点验证的问题", e.get("下一轮建议"))
     return blocks
 
 
-def insert_round_eval(fs, doc_id, round_name, eval_data):
+def insert_round_eval(fs, doc_id, round_name, eval_data, interviewer_name=""):
     """把面后AI面评(结构化dict)插进面评文档「{round_name}:」块之后,按示例排版渲染。
     找不到轮次块就追加到文档末尾(不丢内容)。返回插入位置说明。"""
     blocks = fs.doc_blocks(doc_id)
@@ -138,11 +178,18 @@ def insert_round_eval(fs, doc_id, round_name, eval_data):
     children = root.get("children", [])
     by_id = {b["block_id"]: b for b in blocks}
     idx = None
+    heading_id = None
     for i, cid in enumerate(children):
         t = _block_text(by_id.get(cid, {})).strip()
         if t.startswith(round_name):  # "一面：" / "一面:"
             idx = i + 1
+            heading_id = cid
             break
+    if heading_id and interviewer_name:
+        fs.replace_section(
+            doc_id, idx - 1, idx,
+            [_h3(f"{round_name}：{interviewer_name}")]
+        )
     new_blocks = render_round_eval(eval_data, round_name)[:50]
     if idx is None:
         fs.replace_section(doc_id, len(children), len(children), new_blocks)  # 纯插入到末尾
@@ -152,24 +199,5 @@ def insert_round_eval(fs, doc_id, round_name, eval_data):
 
 
 def resync(fs, doc_id, name, position, fields, position_hint=""):
-    """HR 人工校正岗位后联动面评：改标题 + 只重写「二、AI初筛」节(按新岗位标准包重打分)。
-    「一、简历」(嵌的原始文件)和「三、面试评价」(HR手写)整段不碰。"""
-    blocks = fs.doc_blocks(doc_id)
-    root = next(b for b in blocks if b["block_id"] == doc_id)
-    children = root.get("children", [])
-    by_id = {b["block_id"]: b for b in blocks}
-
-    start = end = None
-    for i, cid in enumerate(children):
-        t = _block_text(by_id.get(cid, {}))
-        if t.startswith("二、AI"):
-            start = i
-        elif t.startswith("三、面试评价") and start is not None:
-            end = i
-            break
-    if start is None or end is None:
-        raise RuntimeError("面评结构不认识(找不到 二、AI初筛 / 三、面试评价)，不动")
-
-    new_sec = ai_section(fs, position, fields, position_hint)
-    fs.replace_section(doc_id, start, end, new_sec)
+    """岗位校正后只改文档标题；标准样板不再包含 AI 初筛章节。"""
     fs.update_doc_title(doc_id, f"面试评价-{position}-{name}")
