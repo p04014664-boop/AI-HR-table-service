@@ -17,6 +17,16 @@ def _p(t):
     return {"block_type": 2, "text": {"elements": [{"text_run": {"content": t or ""}}]}}
 
 
+def _source_link(url):
+    if not url:
+        return []
+    return [{"block_type": 2, "text": {"elements": [
+        {"text_run": {"content": "AI-HR 原面评："}},
+        {"text_run": {"content": "查看来源文档",
+                      "text_element_style": {"link": {"url": url}}}},
+    ]}}]
+
+
 def _ol(t):
     """飞书原生有序列表块(自动编号——玄玄铁律:绝不手敲序号)。"""
     return {"block_type": 13, "ordered": {"elements": [{"text_run": {"content": t or ""}}]}}
@@ -71,11 +81,13 @@ def ai_section(fs, position, fields, position_hint=""):
     return blocks
 
 
-def generate(fs, name, position, fields, resume_data=None, resume_name="简历.pdf", position_hint=""):
+def generate(fs, name, position, fields, resume_data=None, resume_name="简历.pdf",
+             position_hint="", editor_ids=(), source_eval_url=""):
     # 笔试节(玄玄需求13:00:面评第一部分加笔试,占位待后续补充)。放最前面——
     # 不能夹在「二、AI初筛」和「三、面试评价」之间,否则 resync()岗位校正会把它当AI节吃掉。
     blocks = [_h3("笔试（待补充）"),
-              _h3("一、简历")] + ai_section(fs, position, fields, position_hint) + \
+              _h3("一、简历")] + _source_link(source_eval_url) + \
+             ai_section(fs, position, fields, position_hint) + \
              [_h3("三、面试评价"), _p("一面："), _p("二面："), _p("三面：")]
     title = f"面试评价-{position or 'xx岗位'}-{name or 'xxx'}"
     did, url = fs.create_doc(title, blocks)
@@ -86,11 +98,13 @@ def generate(fs, name, position, fields, resume_data=None, resume_name="简历.p
             fs.insert_file_block(did, 2, resume_name, resume_data)
         except Exception as e:
             log.warning("面评文档简历嵌入失败 doc=%s file=%s: %s", did, resume_name, e)
-    # 开组织内可编辑：应用建的文档默认只应用是 owner，HR 打不开/改不了，这里放开给公司同事
-    try:
-        fs.set_doc_org_editable(did)
-    except Exception:
-        pass
+    # 秒聘保留 owner；三位 HR 管理人可管理；对应面试官可编辑；其他人默认无权限。
+    # 权限失败必须让本次生成失败，不能静默留下“组织内可编辑”的候选人敏感信息。
+    from config import cfg
+    failed_editors = fs.set_mianping_permissions(did, cfg.MIANPING_MANAGERS, editor_ids)
+    for editor_id, error in failed_editors:
+        log.warning("面评文档面试官授权失败 doc=%s interviewer=%s: %s",
+                    did, editor_id, error)
     return url
 
 

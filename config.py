@@ -40,6 +40,17 @@ class Config:
     # 触达前置校验缺信息时,去这个群@相关人提醒(默认=句子秒聘群)
     REMIND_CHAT_ID = os.environ.get("REMIND_CHAT_ID", "oc_8f33f2eb5afd3efb810ed338d995cf3f")
 
+    # 面评文档权限：秒聘保留 owner；HR 管理人拥有可管理权限；对应面试官仅可编辑。
+    # 这里必须使用「句子秒聘」应用命名空间下的 open_id；可用逗号分隔环境变量覆盖。
+    MIANPING_MANAGERS = tuple(
+        x.strip() for x in os.environ.get(
+            "MIANPING_MANAGERS",
+            "ou_146bdcf93605195ad5cfc7178e276618,"
+            "ou_5f7adcf09aed1d7a7b4d6b2ee896c6d9,"
+            "ou_e0189866c0cea23f79a0b0bc07a65ca5",
+        ).split(",") if x.strip()
+    )
+
     # 对外 HTTP 接口端口(触达服务回调 /progress/backfill /progress/handover)
     API_PORT = int(os.environ.get("API_PORT", "8090"))
 
