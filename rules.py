@@ -673,6 +673,11 @@ def _mianping_signature(position, interviewer_names):
     return f"{position.strip()}|{interviewer}"
 
 
+def _mianping_cell(title, url):
+    """表格文本字段同时保留可读标题和原始 URL，避免文档卡片标题停在旧值。"""
+    return f"{title}\n{url}"
+
+
 def _resolve_mianping_doc_url(rid, value, state):
     """拿面评文档 URL。
 
@@ -752,6 +757,12 @@ def rule4_position_correction(records):
                 changed = mianping.resync(
                     fs, doc_id, name, pos, {}, interviewer_name=interviewer,
                     current_title=title)
+                expected_cell = _mianping_cell(expect, url)
+                if _cell(f.get("面试评价")).strip() != expected_cell:
+                    fs.update_record(
+                        cfg.PROG_APP, cfg.PROG_TABLE, rid,
+                        {"面试评价": expected_cell})
+                    changed.append("table")
             except Exception as e:
                 log.warning(f"  {name} 面评信息同步失败: {e}")
                 continue
@@ -809,10 +820,12 @@ def rule3_manual_resume(records):
         if not cfg.DRY_RUN:
             try:
                 editors, editor_names = _people(f.get("一面面试官"))
-                rec["面试评价"] = mianping.generate(
+                url = mianping.generate(
                     fs, rec.get("姓名", ""), rec.get("岗位", ""), fields, data,
                     att[0].get("name", "简历.pdf"), position_hint=pos_hint,
                     editor_ids=editors, editor_names=editor_names)
+                title = f"面试评价-{rec.get('岗位') or 'xx岗位'}-{rec.get('姓名') or 'xxx'}"
+                rec["面试评价"] = _mianping_cell(title, url)
             except Exception as e:
                 log.warning(f"面评生成失败: {e}")
         log.info(f"手动简历解析({way}): {fields.get('姓名', '?')} 手机={fields.get('手机号', '')} 身份={fields.get('是否应届生', '')}")
@@ -820,8 +833,8 @@ def rule3_manual_resume(records):
             log.info(f"[DRY] 链路B→填: {json.dumps(rec, ensure_ascii=False)}")
         else:
             fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, r["record_id"], rec)
-            url = rec.get("面试评价", "")
-            if _RE_DOC.search(url):
+            url = _doc_link(rec.get("面试评价", ""))
+            if url:
                 state = _load_state()
                 state.setdefault("mianping_docs", {})[r["record_id"]] = url
                 state.setdefault("mianping_meta", {})[r["record_id"]] = \

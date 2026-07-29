@@ -39,6 +39,7 @@ class FakeFs:
         ]
         self.title_updates = []
         self.section_updates = []
+        self.record_updates = []
 
     def get_doc_title(self, _doc_id):
         return self.title
@@ -52,6 +53,9 @@ class FakeFs:
 
     def replace_section(self, _doc_id, start, end, blocks):
         self.section_updates.append((start, end, blocks))
+
+    def update_record(self, app, table, rid, fields):
+        self.record_updates.append((app, table, rid, fields))
 
 
 class FakeUser:
@@ -139,9 +143,14 @@ class MianpingMetadataSyncTest(unittest.TestCase):
             saved[-1]["mianping_meta"]["recvqJaettkm1Y"],
             "HR|张玄玄",
         )
+        self.assertEqual(
+            fs.record_updates[-1][3]["面试评价"],
+            f"面试评价-HR-史晓勤\n{DOC_URL}",
+        )
 
         fs.title_updates.clear()
         fs.section_updates.clear()
+        fs.record_updates.clear()
         with mock.patch.object(rules, "fs", fs), \
              mock.patch.object(rules, "_fu", FakeUser()), \
              mock.patch.object(rules.cfg, "DRY_RUN", False), \
@@ -151,6 +160,13 @@ class MianpingMetadataSyncTest(unittest.TestCase):
             save_state.assert_not_called()
         self.assertEqual(fs.title_updates, [])
         self.assertEqual(fs.section_updates, [])
+        self.assertEqual(fs.record_updates, [])
+
+    def test_table_cell_keeps_readable_title_and_raw_url(self):
+        self.assertEqual(
+            rules._mianping_cell("面试评价-HR-史晓勤", DOC_URL),
+            f"面试评价-HR-史晓勤\n{DOC_URL}",
+        )
 
     def test_ambiguous_exact_titles_are_not_used(self):
         class AmbiguousUser(FakeUser):
