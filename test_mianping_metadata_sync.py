@@ -1,0 +1,175 @@
+import copy
+import unittest
+from unittest import mock
+
+import mianping
+import rules
+
+
+DOC_TOKEN = "AyOndj8o7oJXQ9x3LyOcojDInDg"
+DOC_URL = f"https://juzihudong.feishu.cn/docx/{DOC_TOKEN}"
+
+
+def _text(block_type, key, content):
+    return {
+        "block_id": key,
+        "block_type": block_type,
+        {
+            4: "heading2",
+            5: "heading3",
+        }[block_type]: {
+            "elements": [{"text_run": {"content": content}}],
+        },
+    }
+
+
+class FakeFs:
+    def __init__(self):
+        self.title = "面试评价-xx岗位-史晓勤"
+        self.root = {
+            "block_id": DOC_TOKEN,
+            "children": ["resume", "evaluation", "round1", "round2"],
+        }
+        self.blocks = [
+            self.root,
+            _text(4, "resume", "二、简历"),
+            _text(4, "evaluation", "三、面试评价"),
+            _text(5, "round1", "一面："),
+            _text(5, "round2", "二面："),
+        ]
+        self.title_updates = []
+        self.section_updates = []
+
+    def get_doc_title(self, _doc_id):
+        return self.title
+
+    def update_doc_title(self, _doc_id, title):
+        self.title_updates.append(title)
+        self.title = title
+
+    def doc_blocks(self, _doc_id):
+        return self.blocks
+
+    def replace_section(self, _doc_id, start, end, blocks):
+        self.section_updates.append((start, end, blocks))
+
+
+class FakeUser:
+    def authorized(self):
+        return True
+
+    def search_docs(self, _query, count=20):
+        return [{"title": "面试评价-xx岗位-史晓勤", "token": DOC_TOKEN}]
+
+
+class MianpingMetadataSyncTest(unittest.TestCase):
+    def test_resync_updates_title_and_first_round_interviewer(self):
+        fs = FakeFs()
+
+        changed = mianping.resync(
+            fs,
+            DOC_TOKEN,
+            "史晓勤",
+            "HR",
+            {},
+            interviewer_name="张玄玄",
+            current_title=fs.title,
+        )
+
+        self.assertEqual(changed, ["title", "interviewer"])
+        self.assertEqual(fs.title_updates, ["面试评价-HR-史晓勤"])
+        self.assertEqual(len(fs.section_updates), 1)
+        start, end, blocks = fs.section_updates[0]
+        self.assertEqual((start, end), (2, 3))
+        self.assertEqual(mianping._block_text(blocks[0]), "一面：张玄玄")
+
+    def test_resync_clears_removed_interviewer(self):
+        fs = FakeFs()
+        fs.title = "面试评价-HR-史晓勤"
+        fs.blocks[3] = _text(5, "round1", "一面：张玄玄")
+
+        changed = mianping.resync(
+            fs,
+            DOC_TOKEN,
+            "史晓勤",
+            "HR",
+            {},
+            interviewer_name="",
+            current_title=fs.title,
+        )
+
+        self.assertEqual(changed, ["interviewer"])
+        self.assertEqual(
+            mianping._block_text(fs.section_updates[0][2][0]),
+            "一面：",
+        )
+
+    def test_rule4_recovers_unique_doc_card_and_syncs_once(self):
+        fs = FakeFs()
+        state = {}
+        saved = []
+        record = {
+            "record_id": "recvqJaettkm1Y",
+            "fields": {
+                "姓名": "史晓勤",
+                "岗位": "HR",
+                "备忘录": "手动简历·AI解析",
+                "面试评价": "面试评价-xx岗位-史晓勤",
+                "一面面试官": [{"id": "ou_1", "name": "张玄玄"}],
+            },
+        }
+
+        with mock.patch.object(rules, "fs", fs), \
+             mock.patch.object(rules, "_fu", FakeUser()), \
+             mock.patch.object(rules.cfg, "DRY_RUN", False), \
+             mock.patch.object(rules, "_load_state", return_value=state), \
+             mock.patch.object(
+                 rules,
+                 "_save_state",
+                 side_effect=lambda value: saved.append(copy.deepcopy(value)),
+             ):
+            self.assertEqual(rules.rule4_position_correction([record]), 1)
+
+        self.assertEqual(fs.title, "面试评价-HR-史晓勤")
+        self.assertEqual(
+            saved[-1]["mianping_docs"]["recvqJaettkm1Y"],
+            DOC_URL,
+        )
+        self.assertEqual(
+            saved[-1]["mianping_meta"]["recvqJaettkm1Y"],
+            "HR|张玄玄",
+        )
+
+        fs.title_updates.clear()
+        fs.section_updates.clear()
+        with mock.patch.object(rules, "fs", fs), \
+             mock.patch.object(rules, "_fu", FakeUser()), \
+             mock.patch.object(rules.cfg, "DRY_RUN", False), \
+             mock.patch.object(rules, "_load_state", return_value=saved[-1]), \
+             mock.patch.object(rules, "_save_state") as save_state:
+            self.assertEqual(rules.rule4_position_correction([record]), 0)
+            save_state.assert_not_called()
+        self.assertEqual(fs.title_updates, [])
+        self.assertEqual(fs.section_updates, [])
+
+    def test_ambiguous_exact_titles_are_not_used(self):
+        class AmbiguousUser(FakeUser):
+            def search_docs(self, _query, count=20):
+                return [
+                    {"title": "面试评价-xx岗位-史晓勤", "token": DOC_TOKEN},
+                    {"title": "面试评价-xx岗位-史晓勤", "token": "OtherToken12345678901234"},
+                ]
+
+        with mock.patch.object(rules, "_fu", AmbiguousUser()):
+            state = {}
+            self.assertEqual(
+                rules._resolve_mianping_doc_url(
+                    "rec-1", "面试评价-xx岗位-史晓勤", state
+                ),
+                "",
+            )
+            self.assertEqual(state, {})
+
+
+if __name__ == "__main__":
+    unittest.main()
