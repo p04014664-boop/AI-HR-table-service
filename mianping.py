@@ -224,6 +224,20 @@ def round_has_eval(fs, doc_id, round_name):
             return False
         if text or block.get("block_type") not in (None, 2):
             return True
+    # 旧模板没有「一面」标题，人工内容直接写在「三、面试评价」后。
+    # 这种文档也必须视为已有一面，否则会在人工结论后再追加一套相互冲突的 AI 面评。
+    in_eval_section = False
+    for block_id in children:
+        block = by_id.get(block_id, {})
+        text = _block_text(block).strip()
+        if not in_eval_section:
+            if text.startswith("三、面试评价"):
+                in_eval_section = True
+            continue
+        if text.startswith(("一面", "二面", "三面")):
+            return False
+        if text or block.get("block_type") not in (None, 2):
+            return True
     return False
 
 
