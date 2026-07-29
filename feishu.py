@@ -57,9 +57,11 @@ class Feishu:
                 break
         return out
 
-    def get_record(self, app, table, rid, automatic=False):
+    def get_record(self, app, table, rid, automatic=False, text_field_as_array=False):
         """按 record_id 直查单条(比全表扫快两个量级)。automatic=True 带自动字段(last_modified_by 等)。不存在/失败返回 None。"""
         params = {"automatic_fields": "true", "user_id_type": "open_id"} if automatic else {}
+        if text_field_as_array:
+            params["text_field_as_array"] = "true"
         for _ in range(3):  # 偶发超时/Data not ready 重试
             try:
                 r = requests.get(f"{BASE}/bitable/v1/apps/{app}/tables/{table}/records/{rid}",
