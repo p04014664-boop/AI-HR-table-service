@@ -175,6 +175,65 @@ class MianpingMetadataSyncTest(unittest.TestCase):
         })
         self.assertTrue(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
 
+    def test_interviewer_notes_without_conclusion_do_not_block_ai_eval(self):
+        fs = FakeFs()
+        fs.root["children"].insert(3, "candidate-notes")
+        fs.blocks.append({
+            "block_id": "candidate-notes",
+            "block_type": 2,
+            "text": {
+                "elements": [{
+                    "text_run": {
+                        "content": "基本信息：2周前离职，目前在北京，8月10日到岗"
+                    },
+                }],
+            },
+        })
+
+        self.assertFalse(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
+
+    def test_ascii_colon_conclusion_is_also_marked_evaluated(self):
+        fs = FakeFs()
+        fs.root["children"].insert(3, "conclusion")
+        fs.blocks.append({
+            "block_id": "conclusion",
+            "block_type": 2,
+            "text": {
+                "elements": [{
+                    "text_run": {"content": "结论: 推，81分"},
+                }],
+            },
+        })
+
+        self.assertTrue(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
+
+    def test_insert_eval_preserves_existing_interviewer_notes(self):
+        fs = FakeFs()
+        fs.root["children"].insert(3, "candidate-notes")
+        note = {
+            "block_id": "candidate-notes",
+            "block_type": 2,
+            "text": {
+                "elements": [{
+                    "text_run": {"content": "基本信息：2周前离职，目前在北京"},
+                }],
+            },
+        }
+        fs.blocks.append(note)
+
+        where = mianping.insert_round_eval(
+            fs,
+            DOC_TOKEN,
+            "一面",
+            {"结论": "推，81分"},
+            interviewer_name="杨斯惠",
+        )
+
+        self.assertEqual(where, "「一面」之后")
+        start, end, _blocks = fs.section_updates[-1]
+        self.assertEqual((start, end), (3, 3))
+        self.assertIn(note, fs.blocks)
+
     def test_insert_eval_creates_native_round_heading_for_legacy_doc(self):
         fs = FakeFs()
         fs.root["children"] = ["evaluation", "legacy-note"]

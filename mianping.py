@@ -207,11 +207,21 @@ def insert_round_eval(fs, doc_id, round_name, eval_data, interviewer_name=""):
 
 
 def round_has_eval(fs, doc_id, round_name):
-    """轮次标题后、下一个同级轮次标题前已有正文时，视为已经生成过面评。"""
+    """轮次区域出现标准面评标记时，视为已经生成过面评。
+
+    面试官可能先在一面区域记基本信息、求职进展等原始笔记；这些内容需要保留，
+    但不能因此阻止 AI 面评生成。标准面评和旧人工结论都以「结论：」开头，
+    用这个稳定标记做幂等判断。
+    """
     blocks = fs.doc_blocks(doc_id)
     root = next(b for b in blocks if b["block_id"] == doc_id)
     children = root.get("children", [])
     by_id = {b["block_id"]: b for b in blocks}
+
+    def is_eval_marker(text):
+        normalized = text.strip().replace(":", "：")
+        return normalized.startswith("结论：")
+
     started = False
     for block_id in children:
         block = by_id.get(block_id, {})
@@ -222,7 +232,7 @@ def round_has_eval(fs, doc_id, round_name):
             continue
         if text.startswith(("一面", "二面", "三面")):
             return False
-        if text or block.get("block_type") not in (None, 2):
+        if is_eval_marker(text):
             return True
     # 旧模板没有「一面」标题，人工内容直接写在「三、面试评价」后。
     # 这种文档也必须视为已有一面，否则会在人工结论后再追加一套相互冲突的 AI 面评。
@@ -236,7 +246,7 @@ def round_has_eval(fs, doc_id, round_name):
             continue
         if text.startswith(("一面", "二面", "三面")):
             return False
-        if text or block.get("block_type") not in (None, 2):
+        if is_eval_marker(text):
             return True
     return False
 

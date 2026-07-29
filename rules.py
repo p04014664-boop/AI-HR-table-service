@@ -2,6 +2,7 @@
 import os
 import json
 import logging
+import re
 import requests
 from config import cfg
 from feishu import Feishu
@@ -20,6 +21,24 @@ def _cell(v):
     if isinstance(v, dict):
         return v.get("text") or v.get("link") or ""
     return v if isinstance(v, str) else ""
+
+
+_EXPERIENCE_SUFFIX_RE = re.compile(
+    r"^(?P<name>[\u3400-\u9fff·]{2,8})\s+"
+    r"(?:\d+(?:\.\d+)?(?:[-~～—至]\d+(?:\.\d+)?)?年(?:以上)?(?:经验)?|"
+    r"经验不限|应届(?:生)?)$"
+)
+
+
+def _candidate_name(value):
+    """去掉 AI-HR/BOSS 偶尔拼进姓名末尾的工作年限；其余姓名原样保留。
+
+    只接受「2-8 个中文姓名字符 + 空格 + 明确年限」这一种窄格式，
+    不做模糊截断，避免把真实姓名或相近候选人误归并。
+    """
+    name = _cell(value).strip()
+    match = _EXPERIENCE_SUFFIX_RE.fullmatch(name)
+    return match.group("name") if match else name
 
 
 def _doc_link(v):
@@ -258,7 +277,7 @@ def _sync_one(full, opts, interviewer=None):
 def _do_sync(full, opts, interviewer, cid, f):
     """秒建(玄玄最高优先级:3秒进表):只填"不用解析就能拿到"的基本信息立刻建记录,
     岗位判定/面评标题/简历解析这些慢动作全丢后台线程补,不挡记录出现。"""
-    name = _cell(f.get("姓名"))
+    name = _candidate_name(f.get("姓名"))
     positions, categories, channels, screen = opts
     phone = _cell(f.get("联系方式"))
     concl = _cell(f.get("AI HR结论"))
@@ -347,7 +366,7 @@ def _invite(rid, f, round_name):
     payload = {
         "dataId": rid,
         "phone": contact,
-        "name": _cell(f.get("姓名")),
+        "name": _candidate_name(f.get("姓名")),
         "position": _cell(f.get("岗位")),
         "interviewer": _cell(f.get(f"{round_name}面试官")),
         "interviewTime": str(f.get(f"{round_name}时间") or ""),  # 传毫秒字符串,宏佳侧parseInterviewTime认13位
@@ -778,7 +797,7 @@ def rule9_interview_eval(records):
         if _eval_marker_matches(marker, link):
             evaled_modified[rid] = modified
             continue
-        name, pos = _cell(f.get("姓名")), _cell(f.get("岗位"))
+        name, pos = _candidate_name(f.get("姓名")), _cell(f.get("岗位"))
         interviewer_ids, interviewer_names = _people(f.get("一面面试官"))
         if len(interviewer_names) != 1:
             log.warning(f"规则⑨ {name}：一面面试官应且只能选 1 人，当前={interviewer_names}，暂停生成")
@@ -822,7 +841,7 @@ def rule9_interview_eval(records):
                 if mianping.round_has_eval(fs, did, "一面"):
                     evaled[rid] = _canonical_transcript_link(link)
                     evaled_modified[rid] = modified
-                    log.info(f"规则⑨ {name}：面评文档已有一面内容，登记为已处理，不重复生成")
+                    log.info(f"规则⑨ {name}：面评文档已有一面结论，登记为已处理，不重复生成")
                     continue
             except Exception as e:
                 log.warning(f"规则⑨ {name} 检查已有一面内容失败: {e}")
@@ -1116,13 +1135,18 @@ def _verify_transcript_owner(name, interviewer, title, transcript, interview_ms=
     """硬校验逐字稿归属。信息不足时宁可不评，不让面评串候选人。"""
     import re
     import datetime
-    name = (name or "").strip()
+    name = _candidate_name(name)
     interviewer = (interviewer or "").strip()
     title = title or ""
     transcript = transcript or ""
     if not name:
         return False, "候选人姓名为空"
-    candidate_hit = name in title or re.search(
+    title_hit = re.search(
+        rf"(?<![\u3400-\u9fffA-Za-z0-9]){re.escape(name)}"
+        rf"(?![\u3400-\u9fffA-Za-z0-9])",
+        title,
+    )
+    candidate_hit = title_hit or re.search(
         rf"(?:@|^|\n)\s*{re.escape(name)}(?:\s+\d{{1,2}}:\d{{2}}|\s*[:：])",
         transcript)
     if not candidate_hit:
@@ -1190,7 +1214,7 @@ def rule10_collect_transcript(records):
         ) if _cell(value).strip() else ""
         if rid in done or existing:
             continue
-        name = _cell(f.get("姓名"))
+        name = _candidate_name(f.get("姓名"))
         t_ms = _interview_ms(f)
         if not name or not t_ms:
             continue
@@ -1215,7 +1239,7 @@ def rule10_collect_transcript(records):
                 break
     r = eligible[start]
     rid, f = r["record_id"], r["fields"]
-    name = _cell(f.get("姓名"))
+    name = _candidate_name(f.get("姓名"))
     t_ms = _interview_ms(f)
     state["transcript_search_cursor"] = rid
     _save_state(state)

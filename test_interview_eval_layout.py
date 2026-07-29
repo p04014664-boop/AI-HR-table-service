@@ -80,6 +80,14 @@ class LayoutTest(unittest.TestCase):
 
 
 class TranscriptVerificationTest(unittest.TestCase):
+    def test_candidate_name_only_strips_explicit_experience_suffix(self):
+        self.assertEqual(rules._candidate_name("王阳 2年"), "王阳")
+        self.assertEqual(rules._candidate_name("欧阳娜娜 3年以上经验"), "欧阳娜娜")
+        self.assertEqual(rules._candidate_name("王阳 1-3年经验"), "王阳")
+        self.assertEqual(rules._candidate_name("王阳2年"), "王阳2年")
+        self.assertEqual(rules._candidate_name("产品经理 2年"), "产品经理")
+        self.assertEqual(rules._candidate_name("Alice 2年"), "Alice 2年")
+
     def test_base_link_field_prefers_actual_link_over_display_text(self):
         value = [{
             "link": "https://juzihudong.feishu.cn/docx/BRaBdcrFtouEqnx2nxncJta3nAe?from=from_copylink",
@@ -116,6 +124,23 @@ class TranscriptVerificationTest(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertIn("周文达", reason)
+
+    def test_experience_suffix_name_matches_exact_clean_candidate(self):
+        ok, _ = rules._verify_transcript_owner(
+            "王阳 2年", "杨斯惠",
+            "文字记录：线上面试-后端-王阳 2026年7月29日",
+            "@杨斯惠 10:00\n你好\n@王阳 10:01\n你好",
+        )
+        self.assertTrue(ok)
+
+    def test_experience_suffix_name_does_not_match_similar_candidate(self):
+        ok, reason = rules._verify_transcript_owner(
+            "王阳 2年", "杨斯惠",
+            "文字记录：线上面试-后端-王阳阳 2026年7月29日",
+            "@杨斯惠 10:00\n你好\n@王阳阳 10:01\n你好",
+        )
+        self.assertFalse(ok)
+        self.assertIn("王阳", reason)
 
     def test_blank_interviewer_speaker_still_passes(self):
         ok, _ = rules._verify_transcript_owner(
