@@ -169,31 +169,40 @@ def render_round_eval(e, round_name):
     return blocks
 
 
-def insert_round_eval(fs, doc_id, round_name, eval_data, interviewer_name=""):
-    """把面后AI面评(结构化dict)插进面评文档「{round_name}:」块之后,按示例排版渲染。
-    找不到轮次块就追加到文档末尾(不丢内容)。返回插入位置说明。"""
+def ensure_round_heading(fs, doc_id, round_name, interviewer_name=""):
+    """确保旧面评文档也有原生轮次标题，返回正文插入位置和是否新建。"""
     blocks = fs.doc_blocks(doc_id)
     root = next(b for b in blocks if b["block_id"] == doc_id)
     children = root.get("children", [])
     by_id = {b["block_id"]: b for b in blocks}
-    idx = None
-    heading_id = None
     for i, cid in enumerate(children):
         t = _block_text(by_id.get(cid, {})).strip()
         if t.startswith(round_name):  # "一面：" / "一面:"
-            idx = i + 1
-            heading_id = cid
+            if interviewer_name:
+                expected = f"{round_name}：{interviewer_name}"
+                if t != expected:
+                    fs.replace_section(doc_id, i, i + 1, [_h3(expected)])
+            return i + 1, False
+
+    insert_at = len(children)
+    for i, cid in enumerate(children):
+        if _block_text(by_id.get(cid, {})).strip().startswith("三、面试评价"):
+            insert_at = i + 1
             break
-    if heading_id and interviewer_name:
-        fs.replace_section(
-            doc_id, idx - 1, idx,
-            [_h3(f"{round_name}：{interviewer_name}")]
-        )
+    title = f"{round_name}：{interviewer_name}" if interviewer_name else f"{round_name}："
+    fs.replace_section(doc_id, insert_at, insert_at, [_h3(title)])
+    return insert_at + 1, True
+
+
+def insert_round_eval(fs, doc_id, round_name, eval_data, interviewer_name=""):
+    """把结构化面评写到原生轮次标题后；旧文档缺标题时先补标题。"""
+    idx, created = ensure_round_heading(
+        fs, doc_id, round_name, interviewer_name
+    )
     new_blocks = render_round_eval(eval_data, round_name)[:50]
-    if idx is None:
-        fs.replace_section(doc_id, len(children), len(children), new_blocks)  # 纯插入到末尾
-        return "文档末尾(没找到轮次块)"
     fs.replace_section(doc_id, idx, idx, new_blocks)  # start==end → 纯插入
+    if created:
+        return f"新建「{round_name}」标题后"
     return f"「{round_name}」之后"
 
 
