@@ -10,6 +10,7 @@ TRANSCRIPT_URL = f"https://juzihudong.feishu.cn/docx/{TRANSCRIPT_TOKEN}"
 EVAL_TOKEN = "AyOndj8o7oJXQ9x3LyOcojDInDg"
 EVAL_URL = f"https://juzihudong.feishu.cn/docx/{EVAL_TOKEN}"
 OLD_URL = "https://juzihudong.feishu.cn/docx/OldTranscriptToken123456789"
+CARD_ROLLOUT_MS = 1785307586000
 
 
 class FakeFs:
@@ -42,8 +43,8 @@ class FakeFs:
         }
 
 
-def _record():
-    return {
+def _record(modified_ms=None):
+    record = {
         "record_id": "recvqJaettkm1Y",
         "fields": {
             "姓名": "史晓勤",
@@ -53,6 +54,9 @@ def _record():
             "一面面试官": [{"id": "ou_1", "name": "张玄玄"}],
         },
     }
+    if modified_ms is not None:
+        record["last_modified_time"] = str(modified_ms)
+    return record
 
 
 class TranscriptCardRecoveryTest(unittest.TestCase):
@@ -107,6 +111,40 @@ class TranscriptCardRecoveryTest(unittest.TestCase):
             TRANSCRIPT_URL,
         )
 
+    def test_unchanged_record_uses_cached_url_without_rich_read(self):
+        fs = FakeFs()
+        state = {
+            "transcript_docs": {"recvqJaettkm1Y": TRANSCRIPT_URL},
+            "transcript_doc_modified": {"recvqJaettkm1Y": "1785314079000"},
+        }
+        with mock.patch.object(rules, "fs", fs):
+            url = rules._resolve_transcript_doc_url(
+                "recvqJaettkm1Y",
+                "文字记录：线上面试-测试-李宛妮",
+                state,
+                "1785314079000",
+            )
+
+        self.assertEqual(url, TRANSCRIPT_URL)
+        self.assertEqual(fs.get_calls, [])
+
+    def test_modified_record_refreshes_cached_card_url(self):
+        fs = FakeFs()
+        state = {
+            "transcript_docs": {"recvqJaettkm1Y": OLD_URL},
+            "transcript_doc_modified": {"recvqJaettkm1Y": "1785310000000"},
+        }
+        with mock.patch.object(rules, "fs", fs):
+            url = rules._resolve_transcript_doc_url(
+                "recvqJaettkm1Y",
+                "文字记录：线上面试-测试-李宛妮",
+                state,
+                "1785314079000",
+            )
+
+        self.assertEqual(url, TRANSCRIPT_URL)
+        self.assertEqual(fs.get_calls, [("recvqJaettkm1Y", True)])
+
     def test_first_start_seeds_existing_card_without_generating(self):
         fs = FakeFs()
         state = {}
@@ -125,12 +163,12 @@ class TranscriptCardRecoveryTest(unittest.TestCase):
         self.assertTrue(saved[-1]["evaled_seeded"])
         self.assertEqual(
             saved[-1]["evaled"]["recvqJaettkm1Y"],
-            TRANSCRIPT_URL,
+            "SEED",
         )
 
     def test_existing_install_recovers_card_and_reaches_eval_flow(self):
         fs = FakeFs()
-        state = {"evaled_seeded": True}
+        state = {"evaled_seeded": True, "evaled_card_migration_v1": True}
         saved = []
         transcript = "史晓勤 00:01\n" + "这是面试逐字稿内容。" * 40
         with mock.patch.object(rules, "fs", fs), \
@@ -145,9 +183,9 @@ class TranscriptCardRecoveryTest(unittest.TestCase):
                  "_read_transcript_meta",
                  return_value=("文字记录：线上面试-HR-史晓勤 2026年7月29日", transcript),
              ), \
+             mock.patch.object(rules.mianping, "round_has_eval", return_value=False), \
              mock.patch.object(rules.standards, "prompt_shell", return_value="面评规则"), \
              mock.patch.object(rules.standards, "rubric_for", return_value="HR标准"), \
-             mock.patch.object(rules.mianping, "round_has_eval", return_value=False), \
              mock.patch.object(rules.cfg, "DRY_RUN", True):
             self.assertEqual(rules.rule9_interview_eval([_record()]), 0)
 
@@ -158,7 +196,7 @@ class TranscriptCardRecoveryTest(unittest.TestCase):
 
     def test_existing_eval_card_is_reused_instead_of_creating_duplicate(self):
         fs = FakeFs()
-        state = {"evaled_seeded": True}
+        state = {"evaled_seeded": True, "evaled_card_migration_v1": True}
         transcript = "史晓勤 00:01\n" + "这是面试逐字稿内容。" * 40
         eval_data = {
             "结论": "考虑一下，74分",
@@ -202,7 +240,7 @@ class TranscriptCardRecoveryTest(unittest.TestCase):
 
     def test_existing_round_content_is_seeded_without_duplicate_eval(self):
         fs = FakeFs()
-        state = {"evaled_seeded": True}
+        state = {"evaled_seeded": True, "evaled_card_migration_v1": True}
         transcript = "史晓勤 00:01\n" + "这是面试逐字稿内容。" * 40
         with mock.patch.object(rules, "fs", fs), \
              mock.patch.object(rules, "_load_state", return_value=state), \
@@ -224,6 +262,62 @@ class TranscriptCardRecoveryTest(unittest.TestCase):
         generate.assert_not_called()
         self.assertEqual(state["evaled"]["recvqJaettkm1Y"], TRANSCRIPT_URL)
         self.assertEqual(state["mianping_docs"]["recvqJaettkm1Y"], EVAL_URL)
+
+    def test_same_doc_token_with_copylink_query_is_not_reprocessed(self):
+        fs = FakeFs(transcript_url=TRANSCRIPT_URL + "?from=from_copylink")
+        state = {
+            "evaled_seeded": True,
+            "evaled_card_migration_v1": True,
+            "evaled": {"recvqJaettkm1Y": TRANSCRIPT_URL},
+        }
+        with mock.patch.object(rules, "fs", fs), \
+             mock.patch.object(rules, "_load_state", return_value=state), \
+             mock.patch.object(rules, "_save_state"), \
+             mock.patch.object(rules, "_read_transcript_meta") as read_meta:
+            self.assertEqual(rules.rule9_interview_eval([_record()]), 0)
+
+        read_meta.assert_not_called()
+
+    def test_card_rollout_migration_seeds_old_records_only(self):
+        fs = FakeFs()
+        state = {"evaled_seeded": True}
+        old_record = _record(CARD_ROLLOUT_MS - 1)
+        with mock.patch.object(rules, "fs", fs), \
+             mock.patch.object(rules, "_load_state", return_value=state), \
+             mock.patch.object(rules, "_save_state"), \
+             mock.patch.object(rules, "_read_transcript_meta") as read_meta:
+            self.assertEqual(rules.rule9_interview_eval([old_record]), 0)
+
+        read_meta.assert_not_called()
+        self.assertTrue(state["evaled_card_migration_v1"])
+        self.assertEqual(
+            state["evaled"]["recvqJaettkm1Y"],
+            "SEED",
+        )
+
+    def test_card_rollout_migration_keeps_new_records_pending(self):
+        fs = FakeFs()
+        state = {"evaled_seeded": True}
+        new_record = _record(CARD_ROLLOUT_MS + 1)
+        transcript = "史晓勤 00:01\n" + "这是面试逐字稿内容。" * 40
+        with mock.patch.object(rules, "fs", fs), \
+             mock.patch.object(rules, "_load_state", return_value=state), \
+             mock.patch.object(rules, "_save_state"), \
+             mock.patch.object(
+                 rules,
+                 "_read_transcript_meta",
+                 return_value=("文字记录：线上面试-HR-史晓勤 2026年7月29日", transcript),
+             ), \
+             mock.patch.object(rules.mianping, "round_has_eval", return_value=False), \
+             mock.patch.object(rules.standards, "prompt_shell", return_value="面评规则"), \
+             mock.patch.object(rules.standards, "rubric_for", return_value="HR标准"), \
+             mock.patch.object(rules.cfg, "DRY_RUN", True):
+            self.assertEqual(rules.rule9_interview_eval([new_record]), 0)
+
+        self.assertEqual(
+            state["evaled"]["recvqJaettkm1Y"],
+            TRANSCRIPT_URL,
+        )
 
 
 if __name__ == "__main__":

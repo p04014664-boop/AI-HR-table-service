@@ -56,15 +56,40 @@ def _rich_record_doc_link(rid, field_name):
         return ""
 
 
-def _resolve_transcript_doc_url(rid, value, state):
+def _resolve_transcript_doc_url(rid, value, state, modified_time=None):
     """逐字稿文本字段转文档卡片后，通过富文本数组恢复原始 URL。"""
+    modified = str(modified_time or "")
+    cached = state.get("transcript_docs", {}).get(rid, "")
+    if (
+        cached
+        and modified
+        and state.get("transcript_doc_modified", {}).get(rid) == modified
+    ):
+        return cached
     url = _doc_link(value)
     if not url and _cell(value).strip():
         url = _rich_record_doc_link(rid, "逐字稿链接")
     if url:
         state.setdefault("transcript_docs", {})[rid] = url
+        if modified:
+            state.setdefault("transcript_doc_modified", {})[rid] = modified
         return url
-    return state.get("transcript_docs", {}).get(rid, "")
+    return cached
+
+
+def _canonical_transcript_link(link):
+    """同一飞书文档的分享参数不同，也必须视为同一份逐字稿。"""
+    match = _RE_DOC.search((link or "").strip())
+    if match:
+        return f"https://juzihudong.feishu.cn/docx/{match.group(1)}"
+    return (link or "").strip()
+
+
+def _eval_marker_matches(marker, link):
+    marker = marker or ""
+    if marker.startswith("BAD:"):
+        return marker == f"BAD:{link}"
+    return _canonical_transcript_link(marker) == _canonical_transcript_link(link)
 
 
 def _people(v):
@@ -687,30 +712,71 @@ def rule9_interview_eval(records):
     ⭐存量铁律(玄玄定,两次教训):新规则上线,表里已有的数据一律视为已处理,只管之后新增/变化的。"""
     state = _load_state()
     evaled = state.setdefault("evaled", {})
+    evaled_modified = state.setdefault("evaled_modified", {})
     if not state.get("evaled_seeded"):
         # 首次运行:把所有已有逐字稿链接的行全部登记为已处理,零动作(存量是以前人工处理完的)
         n = 0
         for r in records:
             value = r["fields"].get("逐字稿链接")
-            link = _resolve_transcript_doc_url(
-                r["record_id"], value, state
-            ) if _cell(value).strip() else ""
-            if link:
-                evaled[r["record_id"]] = link
+            if _cell(value).strip():
+                rid = r["record_id"]
+                evaled[rid] = "SEED"
+                evaled_modified[rid] = str(r.get("last_modified_time") or "")
                 n += 1
         state["evaled_seeded"] = True
+        state["evaled_card_migration_v1"] = True
         _save_state(state)
         log.info(f"规则⑨首启:预置存量逐字稿 {n} 条为已处理(不动作),只管之后新增")
         return 0
+    if not state.get("evaled_card_migration_v1"):
+        # PR#14 于此时间启用文档卡片链接恢复。升级前的历史卡片没有 state.evaled，
+        # 不能因为“终于读到 URL”就被当成新任务；只保留此时间之后改过的记录待处理。
+        card_rollout_ms = 1785307586000
+        seeded = pending = 0
+        for r in records:
+            rid = r["record_id"]
+            value = r["fields"].get("逐字稿链接")
+            modified = str(r.get("last_modified_time") or "")
+            if not _cell(value).strip():
+                continue
+            if rid in evaled:
+                marker = evaled[rid]
+                if not marker.startswith("BAD:"):
+                    evaled[rid] = _canonical_transcript_link(marker)
+                evaled_modified[rid] = modified
+                continue
+            try:
+                modified_ms = int(r.get("last_modified_time") or 0)
+            except (TypeError, ValueError):
+                modified_ms = 0
+            if modified_ms >= card_rollout_ms:
+                pending += 1
+                continue
+            evaled[rid] = "SEED"
+            evaled_modified[rid] = modified
+            seeded += 1
+        state["evaled_card_migration_v1"] = True
+        _save_state(state)
+        log.info(
+            f"规则⑨卡片迁移:历史逐字稿 {seeded} 条登记为已处理，"
+            f"保留上线后新增/变化 {pending} 条待生成"
+        )
     done = 0
     for r in records:
         rid = r["record_id"]
         f = r["fields"]
         value = f.get("逐字稿链接")
+        modified = str(r.get("last_modified_time") or "")
+        marker = evaled.get(rid)
+        if marker and evaled_modified.get(rid) == modified:
+            continue
         link = _resolve_transcript_doc_url(
-            rid, value, state
+            rid, value, state, modified
         ) if _cell(value).strip() else ""
-        if not link or evaled.get(rid) == link:
+        if not link:
+            continue
+        if _eval_marker_matches(marker, link):
+            evaled_modified[rid] = modified
             continue
         name, pos = _cell(f.get("姓名")), _cell(f.get("岗位"))
         interviewer_ids, interviewer_names = _people(f.get("一面面试官"))
@@ -723,6 +789,7 @@ def rule9_interview_eval(records):
             if evaled.get(rid) != f"BAD:{link}":
                 log.warning(f"规则⑨ {name} 逐字稿链接读不了(要飞书文档链接): {link[:60]}")
                 evaled[rid] = f"BAD:{link}"
+                evaled_modified[rid] = modified
                 _save_state(state)
             continue
         try:
@@ -736,7 +803,8 @@ def rule9_interview_eval(records):
                 continue
         if len(transcript.strip()) < 200:
             log.warning(f"规则⑨ {name} 逐字稿内容过短({len(transcript)}字),跳过")
-            evaled[rid] = link
+            evaled[rid] = _canonical_transcript_link(link)
+            evaled_modified[rid] = modified
             _save_state(state)
             continue
         matched, reason = _verify_transcript_owner(
@@ -752,7 +820,8 @@ def rule9_interview_eval(records):
         if did and not evaled.get(rid):
             try:
                 if mianping.round_has_eval(fs, did, "一面"):
-                    evaled[rid] = link
+                    evaled[rid] = _canonical_transcript_link(link)
+                    evaled_modified[rid] = modified
                     log.info(f"规则⑨ {name}：面评文档已有一面内容，登记为已处理，不重复生成")
                     continue
             except Exception as e:
@@ -779,7 +848,8 @@ def rule9_interview_eval(records):
                   '"补充判断":""}')
         if cfg.DRY_RUN:
             log.info(f"[DRY] 规则⑨面后面评: {name}")
-            evaled[rid] = link
+            evaled[rid] = _canonical_transcript_link(link)
+            evaled_modified[rid] = modified
             continue
         try:
             text = _ask_valid_interview_eval(prompt)
@@ -807,7 +877,8 @@ def rule9_interview_eval(records):
             where = mianping.insert_round_eval(
                 fs, did, "一面", text, interviewer_name=interviewer_name)
             log.info(f"✅ 规则⑨ {name} 一面AI面评已写入面评文档({where})，未发群(反馈形式待定)")
-            evaled[rid] = link
+            evaled[rid] = _canonical_transcript_link(link)
+            evaled_modified[rid] = modified
             done += 1
         except Exception as e:
             log.warning(f"规则⑨ {name} 写入面评失败: {e}")
@@ -1101,7 +1172,7 @@ def rule10_collect_transcript(records):
             past = (_interview_ms(f) or 0) and _interview_ms(f) < now_ms
             value = f.get("逐字稿链接")
             existing = _resolve_transcript_doc_url(
-                r["record_id"], value, state
+                r["record_id"], value, state, r.get("last_modified_time")
             ) if _cell(value).strip() else ""
             if existing or past:
                 done[r["record_id"]] = "SEED"
@@ -1110,12 +1181,12 @@ def rule10_collect_transcript(records):
         _save_state(state)
         log.info(f"规则⑩首启：预置存量 {n} 条为已处理（不回填历史），只管之后新完成的面试")
         return 0
-    n = 0
+    eligible = []
     for r in records:
         rid, f = r["record_id"], r["fields"]
         value = f.get("逐字稿链接")
         existing = _resolve_transcript_doc_url(
-            rid, value, state
+            rid, value, state, r.get("last_modified_time")
         ) if _cell(value).strip() else ""
         if rid in done or existing:
             continue
@@ -1130,23 +1201,42 @@ def rule10_collect_transcript(records):
             done[rid] = "GIVEUP"; _save_state(state)
             log.info(f"规则⑩ {name}：面试过去 >{_TRANSCRIPT_GIVEUP//86400} 天仍无文字记录，放弃（未开录制?）")
             continue
-        try:
-            hit = _fu.find_transcript(name, _cell(f.get("岗位")), t_ms)
-        except Exception as e:
-            log.warning(f"规则⑩ {name} 搜文字记录失败（用户 token?）: {e}")
-            continue
-        if not hit:
-            continue                              # 还没搜到/多命中放弃，下轮再试（不标 done）
-        _title, _tok, url = hit
-        if cfg.DRY_RUN:
-            log.info(f"[DRY] 规则⑩ {name} → 找到文字记录 {_title}，将写【逐字稿链接】{url}（DRY 不落 state）")
-            continue
-        try:
-            fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"逐字稿链接": url})
-            done[rid] = url
-            state.setdefault("transcript_docs", {})[rid] = url
-            _save_state(state); n += 1
-            log.info(f"✅ 规则⑩ {name} 逐字稿链接已自动填入（{_title}）→ 规则⑨将出面评")
-        except Exception as e:
-            log.warning(f"规则⑩ {name} 写【逐字稿链接】失败: {e}")
+        eligible.append(r)
+    if not eligible:
+        return 0
+
+    # 自动搜索可能一次耗时数秒。每轮只搜一人并轮转，避免它长期占住主循环。
+    cursor = state.get("transcript_search_cursor")
+    start = 0
+    if cursor:
+        for index, r in enumerate(eligible):
+            if r["record_id"] == cursor:
+                start = (index + 1) % len(eligible)
+                break
+    r = eligible[start]
+    rid, f = r["record_id"], r["fields"]
+    name = _cell(f.get("姓名"))
+    t_ms = _interview_ms(f)
+    state["transcript_search_cursor"] = rid
+    _save_state(state)
+    n = 0
+    try:
+        hit = _fu.find_transcript(name, _cell(f.get("岗位")), t_ms)
+    except Exception as e:
+        log.warning(f"规则⑩ {name} 搜文字记录失败（用户 token?）: {e}")
+        return 0
+    if not hit:
+        return 0
+    _title, _tok, url = hit
+    if cfg.DRY_RUN:
+        log.info(f"[DRY] 规则⑩ {name} → 找到文字记录 {_title}，将写【逐字稿链接】{url}（DRY 不落 state）")
+        return 0
+    try:
+        fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"逐字稿链接": url})
+        done[rid] = url
+        state.setdefault("transcript_docs", {})[rid] = url
+        _save_state(state); n += 1
+        log.info(f"✅ 规则⑩ {name} 逐字稿链接已自动填入（{_title}）→ 规则⑨将出面评")
+    except Exception as e:
+        log.warning(f"规则⑩ {name} 写【逐字稿链接】失败: {e}")
     return n
