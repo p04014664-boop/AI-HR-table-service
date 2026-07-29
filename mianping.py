@@ -197,6 +197,27 @@ def insert_round_eval(fs, doc_id, round_name, eval_data, interviewer_name=""):
     return f"「{round_name}」之后"
 
 
-def resync(fs, doc_id, name, position, fields, position_hint=""):
-    """岗位校正后只改文档标题；标准样板不再包含 AI 初筛章节。"""
-    fs.update_doc_title(doc_id, f"面试评价-{position}-{name}")
+def resync(fs, doc_id, name, position, fields, position_hint="",
+           interviewer_name="", current_title=""):
+    """后补岗位/面试官后，只同步标题元数据，不动简历和面评正文。"""
+    changed = []
+    expected_title = f"面试评价-{position}-{name}"
+    title = current_title or fs.get_doc_title(doc_id)
+    if title != expected_title:
+        fs.update_doc_title(doc_id, expected_title)
+        changed.append("title")
+
+    expected_round = f"一面：{interviewer_name}"
+    blocks = fs.doc_blocks(doc_id)
+    root = next(b for b in blocks if b["block_id"] == doc_id)
+    children = root.get("children", [])
+    by_id = {b["block_id"]: b for b in blocks}
+    for index, block_id in enumerate(children):
+        text = _block_text(by_id.get(block_id, {}))
+        if text.startswith("一面："):
+            if text != expected_round:
+                fs.replace_section(
+                    doc_id, index, index + 1, [_h3(expected_round)])
+                changed.append("interviewer")
+            break
+    return changed

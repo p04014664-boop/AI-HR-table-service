@@ -31,8 +31,10 @@ def _doc_link(v):
                 return row["link"].strip()
             if row.get("token"):
                 return f"https://juzihudong.feishu.cn/docx/{row['token']}"
-        elif isinstance(row, str) and _RE_DOC.search(row):
-            return row.strip()
+        elif isinstance(row, str):
+            match = _RE_DOC.search(row)
+            if match:
+                return f"https://juzihudong.feishu.cn/docx/{match.group(1)}"
     return ""
 
 
@@ -666,18 +668,70 @@ import re as _re_mod
 _RE_DOC = _re_mod.compile(r"/(?:docx|docs|wiki)/([A-Za-z0-9]{20,})")
 
 
+def _mianping_signature(position, interviewer_names):
+    interviewer = "、".join(x.strip() for x in interviewer_names if x.strip())
+    return f"{position.strip()}|{interviewer}"
+
+
+def _resolve_mianping_doc_url(rid, value, state):
+    """拿面评文档 URL。
+
+    文本字段里的 URL 被飞书转成文档卡片后，bitable v1 只返回展示标题。
+    优先使用原值或已持久化映射；历史记录仅在标题完全匹配且唯一时通过
+    用户身份文档搜索恢复，避免同名文档串档。
+    """
+    docs = state.get("mianping_docs", {})
+    url = _doc_link(value) or docs.get(rid, "")
+    if url:
+        state.setdefault("mianping_docs", {})[rid] = url
+        return url
+
+    display_title = _cell(value).strip()
+    if not display_title.startswith("面试评价-"):
+        return ""
+    try:
+        global _fu
+        if _fu is None:
+            from feishu_user import FeishuUser
+            _fu = FeishuUser()
+        if not _fu.authorized():
+            return ""
+        exact = [
+            item for item in _fu.search_docs(display_title, count=20)
+            if item.get("title") == display_title and item.get("token")
+        ]
+    except Exception as e:
+        log.warning(f"  面评文档搜索失败({display_title}): {e}")
+        return ""
+    if len(exact) != 1:
+        if exact:
+            log.warning(f"  面评文档精确命中 {len(exact)} 份，放弃避免串档: {display_title}")
+        return ""
+    url = f"https://juzihudong.feishu.cn/docx/{exact[0]['token']}"
+    state.setdefault("mianping_docs", {})[rid] = url
+    return url
+
+
 def rule4_position_correction(records):
-    """校正联动：HR 在进度表人工改了【岗位】→ 本服务生成的面评自动跟上——
-    改标题为 面试评价-新岗位-姓名 + 按新岗位的标准包重打AI初筛分。
-    「一、简历」「三、面试评价」(HR手写)整段不碰。只碰 备忘录=手动简历·AI解析 的行(深澜的面评绝不动)。
-    幂等：标题已一致就跳过，零成本。"""
+    """校正联动：后补岗位或一面面试官时，同步秒聘自建面评的标题与一面标题。"""
     done = 0
+    state = _load_state()
+    meta = state.setdefault("mianping_meta", {})
+    state_dirty = False
     for r in records:
         f = r["fields"]
         if "手动简历·AI解析" not in _cell(f.get("备忘录")):
             continue
+        rid = r["record_id"]
         name, pos = _cell(f.get("姓名")), _cell(f.get("岗位"))
-        url = _doc_link(f.get("面试评价"))
+        _interviewer_ids, interviewer_names = _people(f.get("一面面试官"))
+        signature = _mianping_signature(pos, interviewer_names)
+        if meta.get(rid) == signature:
+            continue
+        old_url = state.get("mianping_docs", {}).get(rid, "")
+        url = _resolve_mianping_doc_url(rid, f.get("面试评价"), state)
+        if url and url != old_url:
+            state_dirty = True
         if not (name and pos and "/docx/" in url):
             continue
         doc_id = url.rstrip("/").split("/docx/")[-1].split("?")[0]
@@ -686,28 +740,28 @@ def rule4_position_correction(records):
             title = fs.get_doc_title(doc_id)
         except Exception:
             continue
-        if not title.startswith("面试评价-") or title == expect:
-            continue  # 不是我们的命名 / 已经一致
-
-        fields, hint = {}, ""
-        att = f.get("简历")
-        if isinstance(att, list) and att:
-            hint = resume.position_from_filename(att[0].get("name", ""))
-            try:
-                data = fs.download_attachment(att[0])
-                fields, _ = resume.extract_fields(data, att[0].get("name", ""))
-            except Exception as e:
-                log.warning(f"  {name} 校正联动读简历失败: {e}")
+        if not title.startswith("面试评价-"):
+            continue
+        interviewer = "、".join(interviewer_names)
         if cfg.DRY_RUN:
-            log.info(f"[DRY] 岗位校正联动: {title} → {expect}")
+            log.info(f"[DRY] 面评信息同步: 标题 {title} → {expect}，一面={interviewer or '空'}")
+            done += 1
+            continue
         else:
             try:
-                mianping.resync(fs, doc_id, name, pos, fields, hint)
-                log.info(f"✅ 岗位校正联动: 「{title}」→「{expect}」，AI初筛已按新岗位标准包重评")
+                changed = mianping.resync(
+                    fs, doc_id, name, pos, {}, interviewer_name=interviewer,
+                    current_title=title)
             except Exception as e:
-                log.warning(f"  {name} 校正联动失败: {e}")
+                log.warning(f"  {name} 面评信息同步失败: {e}")
                 continue
-        done += 1
+        meta[rid] = signature
+        state_dirty = True
+        if changed:
+            log.info(f"✅ 面评信息同步: {name} ({'、'.join(changed)})")
+            done += 1
+    if state_dirty and not cfg.DRY_RUN:
+        _save_state(state)
     return done
 
 
@@ -766,6 +820,13 @@ def rule3_manual_resume(records):
             log.info(f"[DRY] 链路B→填: {json.dumps(rec, ensure_ascii=False)}")
         else:
             fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, r["record_id"], rec)
+            url = rec.get("面试评价", "")
+            if _RE_DOC.search(url):
+                state = _load_state()
+                state.setdefault("mianping_docs", {})[r["record_id"]] = url
+                state.setdefault("mianping_meta", {})[r["record_id"]] = \
+                    _mianping_signature(rec.get("岗位", ""), editor_names)
+                _save_state(state)
             log.info(f"✅ 手动简历已识别填充: {rec.get('姓名', '?')} ({r['record_id']})")
         done += 1
     return done
