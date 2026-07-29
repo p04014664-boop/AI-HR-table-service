@@ -197,6 +197,27 @@ def insert_round_eval(fs, doc_id, round_name, eval_data, interviewer_name=""):
     return f"「{round_name}」之后"
 
 
+def round_has_eval(fs, doc_id, round_name):
+    """轮次标题后、下一个同级轮次标题前已有正文时，视为已经生成过面评。"""
+    blocks = fs.doc_blocks(doc_id)
+    root = next(b for b in blocks if b["block_id"] == doc_id)
+    children = root.get("children", [])
+    by_id = {b["block_id"]: b for b in blocks}
+    started = False
+    for block_id in children:
+        block = by_id.get(block_id, {})
+        text = _block_text(block).strip()
+        if not started:
+            if text.startswith(round_name):
+                started = True
+            continue
+        if text.startswith(("一面", "二面", "三面")):
+            return False
+        if text or block.get("block_type") not in (None, 2):
+            return True
+    return False
+
+
 def resync(fs, doc_id, name, position, fields, position_hint="",
            interviewer_name="", current_title=""):
     """后补岗位/面试官后，只同步标题元数据，不动简历和面评正文。"""

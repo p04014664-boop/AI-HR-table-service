@@ -57,6 +57,9 @@ class FakeFs:
     def update_record(self, app, table, rid, fields):
         self.record_updates.append((app, table, rid, fields))
 
+    def get_record(self, app, table, rid, text_field_as_array=False):
+        return None
+
 
 class FakeUser:
     def authorized(self):
@@ -108,6 +111,36 @@ class MianpingMetadataSyncTest(unittest.TestCase):
             "一面：",
         )
 
+    def test_round_without_body_is_not_marked_evaluated(self):
+        self.assertFalse(mianping.round_has_eval(FakeFs(), DOC_TOKEN, "一面"))
+
+    def test_old_template_paragraph_round_boundary_is_not_eval_body(self):
+        fs = FakeFs()
+        fs.blocks[4] = {
+            "block_id": "round2",
+            "block_type": 2,
+            "text": {
+                "elements": [{
+                    "text_run": {"content": "二面："},
+                }],
+            },
+        }
+        self.assertFalse(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
+
+    def test_round_with_body_is_marked_evaluated(self):
+        fs = FakeFs()
+        fs.root["children"].insert(3, "conclusion")
+        fs.blocks.append({
+            "block_id": "conclusion",
+            "block_type": 2,
+            "text": {
+                "elements": [{
+                    "text_run": {"content": "结论：推，81分"},
+                }],
+            },
+        })
+        self.assertTrue(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
+
     def test_rule4_recovers_unique_doc_card_and_syncs_once(self):
         fs = FakeFs()
         state = {}
@@ -141,11 +174,11 @@ class MianpingMetadataSyncTest(unittest.TestCase):
         )
         self.assertEqual(
             saved[-1]["mianping_meta"]["recvqJaettkm1Y"],
-            "HR|张玄玄",
+            "HR|张玄玄|cell:url-only-v1",
         )
         self.assertEqual(
             fs.record_updates[-1][3]["面试评价"],
-            f"面试评价-HR-史晓勤\n{DOC_URL}",
+            DOC_URL,
         )
 
         fs.title_updates.clear()
@@ -162,10 +195,10 @@ class MianpingMetadataSyncTest(unittest.TestCase):
         self.assertEqual(fs.section_updates, [])
         self.assertEqual(fs.record_updates, [])
 
-    def test_table_cell_keeps_readable_title_and_raw_url(self):
+    def test_table_cell_keeps_only_raw_url(self):
         self.assertEqual(
             rules._mianping_cell("面试评价-HR-史晓勤", DOC_URL),
-            f"面试评价-HR-史晓勤\n{DOC_URL}",
+            DOC_URL,
         )
 
     def test_ambiguous_exact_titles_are_not_used(self):
@@ -176,7 +209,8 @@ class MianpingMetadataSyncTest(unittest.TestCase):
                     {"title": "面试评价-xx岗位-史晓勤", "token": "OtherToken12345678901234"},
                 ]
 
-        with mock.patch.object(rules, "_fu", AmbiguousUser()):
+        with mock.patch.object(rules, "fs", FakeFs()), \
+             mock.patch.object(rules, "_fu", AmbiguousUser()):
             state = {}
             self.assertEqual(
                 rules._resolve_mianping_doc_url(
