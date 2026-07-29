@@ -141,6 +141,61 @@ class MianpingMetadataSyncTest(unittest.TestCase):
         })
         self.assertTrue(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
 
+    def test_insert_eval_creates_native_round_heading_for_legacy_doc(self):
+        fs = FakeFs()
+        fs.root["children"] = ["evaluation", "legacy-note"]
+        fs.blocks = [
+            fs.root,
+            _text(4, "evaluation", "三、面试评价"),
+            {
+                "block_id": "legacy-note",
+                "block_type": 2,
+                "text": {
+                    "elements": [{
+                        "text_run": {"content": "基本信息：旧人工记录"},
+                    }],
+                },
+            },
+        ]
+
+        where = mianping.insert_round_eval(
+            fs,
+            DOC_TOKEN,
+            "一面",
+            {"结论": "推，81分"},
+            interviewer_name="杨斯惠",
+        )
+
+        self.assertEqual(where, "新建「一面」标题后")
+        self.assertEqual(len(fs.section_updates), 2)
+        heading_start, heading_end, heading_blocks = fs.section_updates[0]
+        self.assertEqual((heading_start, heading_end), (1, 1))
+        self.assertEqual(
+            mianping._block_text(heading_blocks[0]),
+            "一面：杨斯惠",
+        )
+        eval_start, eval_end, eval_blocks = fs.section_updates[1]
+        self.assertEqual((eval_start, eval_end), (2, 2))
+        self.assertEqual(
+            mianping._block_text(eval_blocks[0]),
+            "结论：推，81分",
+        )
+
+    def test_ensure_round_heading_is_idempotent(self):
+        fs = FakeFs()
+
+        index, created = mianping.ensure_round_heading(
+            fs, DOC_TOKEN, "一面", "张玄玄"
+        )
+
+        self.assertEqual(index, 3)
+        self.assertFalse(created)
+        self.assertEqual(len(fs.section_updates), 1)
+        self.assertEqual(
+            mianping._block_text(fs.section_updates[0][2][0]),
+            "一面：张玄玄",
+        )
+
     def test_rule4_recovers_unique_doc_card_and_syncs_once(self):
         fs = FakeFs()
         state = {}
