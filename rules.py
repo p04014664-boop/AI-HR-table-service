@@ -573,6 +573,112 @@ def rule8_time_change(records):
     return done
 
 
+def _score_number(value):
+    if isinstance(value, bool):
+        raise ValueError("布尔值不是分数")
+    number = float(value)
+    return int(number) if number.is_integer() else number
+
+
+def _eval_score_errors(eval_data):
+    """程序级兜底：单项不可越界、分项必须满分100且加总等于总分、结论须与分数一致。"""
+    if not isinstance(eval_data, dict):
+        return ["输出不是 JSON 对象"]
+    dims = eval_data.get("分项打分")
+    if not isinstance(dims, list) or not dims:
+        return ["分项打分为空"]
+    errors = []
+    score_sum = 0
+    max_sum = 0
+    for index, dim in enumerate(dims, 1):
+        try:
+            score = _score_number(dim.get("得分"))
+            maximum = _score_number(dim.get("满分"))
+        except (AttributeError, TypeError, ValueError):
+            errors.append(f"第{index}项分数不是数字")
+            continue
+        if maximum <= 0:
+            errors.append(f"第{index}项满分必须大于0")
+        if score < 0 or score > maximum:
+            errors.append(f"第{index}项得分{score}超出0-{maximum}")
+        score_sum += score
+        max_sum += maximum
+    try:
+        total = _score_number(eval_data.get("总分"))
+    except (TypeError, ValueError):
+        errors.append("总分不是数字")
+        total = None
+    if max_sum != 100:
+        errors.append(f"分项满分合计为{max_sum}，应为100")
+    if total is not None and score_sum != total:
+        errors.append(f"分项得分合计为{score_sum}，与总分{total}不一致")
+    if total is not None:
+        conclusion = str(eval_data.get("结论", "")).strip()
+        expected = "不推" if total < 70 else "考虑一下" if total < 75 else "推"
+        if not conclusion.startswith(expected):
+            errors.append(f"总分{total}的结论应为「{expected}」")
+    return errors
+
+
+def _normalize_eval_scores(eval_data):
+    """模型自纠仍失败时做保守归一化；结构不完整时拒绝猜测。"""
+    dims = eval_data.get("分项打分")
+    if not isinstance(dims, list) or not dims:
+        raise ValueError("分项打分为空")
+    normalized = []
+    max_sum = 0
+    for index, dim in enumerate(dims, 1):
+        try:
+            score = _score_number(dim.get("得分"))
+            maximum = _score_number(dim.get("满分"))
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError(f"第{index}项分数不是数字")
+        if maximum <= 0:
+            raise ValueError(f"第{index}项满分必须大于0")
+        score = max(0, min(score, maximum))
+        dim["得分"] = score
+        dim["满分"] = maximum
+        normalized.append(score)
+        max_sum += maximum
+    if max_sum != 100:
+        raise ValueError(f"分项满分合计为{max_sum}，应为100")
+    total = sum(normalized)
+    eval_data["总分"] = total
+    expected = "不推" if total < 70 else "考虑一下" if total < 75 else "推"
+    eval_data["结论"] = f"{expected}，{total}分"
+    errors = _eval_score_errors(eval_data)
+    if errors:
+        raise ValueError("；".join(errors))
+    return eval_data
+
+
+def _ask_valid_interview_eval(prompt):
+    """最多让模型自纠一次；仍有纯分数错误则保守归一化，结构错误拒绝写入。"""
+    retry_note = ""
+    last_error = ""
+    eval_data = None
+    for _attempt in range(2):
+        try:
+            eval_data = doubao.parse_json(doubao.ask(prompt + retry_note))
+        except Exception as e:
+            last_error = f"JSON 解析失败: {e}"
+        else:
+            errors = _eval_score_errors(eval_data)
+            if not errors:
+                return eval_data
+            last_error = "；".join(errors)
+            retry_note = (
+                "\n\n上一次输出未通过程序校验：" + last_error +
+                "。请重新输出完整 JSON；每项得分不得超过满分，分项满分合计必须为100，"
+                "分项得分之和必须等于总分，结论必须符合统一分数规则。"
+            )
+            continue
+        retry_note = "\n\n上一次输出不是合法 JSON。请严格只输出完整 JSON，不要附加解释。"
+    if eval_data is None:
+        raise ValueError(last_error)
+    return _normalize_eval_scores(eval_data)
+
+
 def rule9_interview_eval(records):
     """规则⑨(面后AI面评,玄玄拍板的流程)：HR 往【逐字稿链接】贴面试逐字稿文档链接 →
     读逐字稿 → 用知识库面评Prompt(壳=固定输出结构+分数规则,实时读)+该岗位标准包打分 →
@@ -676,7 +782,7 @@ def rule9_interview_eval(records):
             evaled[rid] = link
             continue
         try:
-            text = doubao.parse_json(doubao.ask(prompt))
+            text = _ask_valid_interview_eval(prompt)
         except Exception as e:
             log.warning(f"规则⑨ {name} 打分失败: {e}")
             continue

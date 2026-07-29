@@ -171,7 +171,9 @@ class TranscriptCardRecoveryTest(unittest.TestCase):
             "工作情况": "",
             "个人情况": "",
             "总分": 74,
-            "分项打分": [],
+            "分项打分": [
+                {"维度": "综合", "得分": 74, "满分": 100, "简评": "符合基础要求。"}
+            ],
             "补充判断": "",
         }
         with mock.patch.object(rules, "fs", fs), \
