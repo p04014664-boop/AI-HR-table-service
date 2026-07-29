@@ -127,6 +127,40 @@ class MianpingMetadataSyncTest(unittest.TestCase):
         }
         self.assertFalse(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
 
+    def test_legacy_doc_body_after_eval_section_counts_as_existing_eval(self):
+        fs = FakeFs()
+        fs.root["children"] = ["evaluation", "legacy-conclusion"]
+        fs.blocks = [
+            fs.root,
+            _text(4, "evaluation", "三、面试评价"),
+            {
+                "block_id": "legacy-conclusion",
+                "block_type": 2,
+                "text": {
+                    "elements": [{
+                        "text_run": {"content": "结论：不推"},
+                    }],
+                },
+            },
+        ]
+
+        self.assertTrue(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
+
+    def test_empty_legacy_eval_section_is_not_marked_evaluated(self):
+        fs = FakeFs()
+        fs.root["children"] = ["evaluation", "blank"]
+        fs.blocks = [
+            fs.root,
+            _text(4, "evaluation", "三、面试评价"),
+            {
+                "block_id": "blank",
+                "block_type": 2,
+                "text": {"elements": []},
+            },
+        ]
+
+        self.assertFalse(mianping.round_has_eval(fs, DOC_TOKEN, "一面"))
+
     def test_round_with_body_is_marked_evaluated(self):
         fs = FakeFs()
         fs.root["children"].insert(3, "conclusion")
