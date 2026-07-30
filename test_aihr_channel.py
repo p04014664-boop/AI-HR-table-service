@@ -46,6 +46,42 @@ class AihrChannelTest(unittest.TestCase):
         self.assertEqual(created["一面面试官"], [{"id": "ou_interviewer"}])
         self.assertEqual(created["简历筛选"], "通过")
 
+    def test_sync_strips_boss_experience_suffix_from_candidate_name(self):
+        created = {}
+        self.full["fields"]["姓名"] = "王阳 2年"
+
+        with mock.patch.object(rules.cfg, "DRY_RUN", False), \
+             mock.patch.object(
+                 rules.fs,
+                 "create_record",
+                 side_effect=lambda _app, _table, fields: (
+                     created.update(fields) or "rec-new"
+                 ),
+             ), \
+             mock.patch.object(rules._threading, "Thread", ImmediateThread):
+            self.assertTrue(
+                rules._do_sync(
+                    self.full, self.opts, None, "candidate-1", self.full["fields"]
+                )
+            )
+
+        self.assertEqual(created["姓名"], "王阳")
+
+    def test_reach_payload_also_uses_clean_candidate_name(self):
+        fields = {
+            "姓名": "王阳 2年",
+            "联系方式": "13800000000",
+            "岗位": "后端工程师",
+            "一面面试官": [{"id": "ou_1", "name": "杨斯惠"}],
+            "一面时间": 1785315600000,
+            "面试评价": "https://example.com/eval",
+        }
+
+        with mock.patch.object(rules.requests, "post") as post:
+            rules._invite("recvqErHwifscN", fields, "一面")
+
+        self.assertEqual(post.call_args.kwargs["json"]["name"], "王阳")
+
     def test_enrichment_cannot_overwrite_channel_with_model_result(self):
         patches = []
 
