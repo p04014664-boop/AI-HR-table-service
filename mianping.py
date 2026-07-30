@@ -1,5 +1,5 @@
 """面评生成：严格对齐标准样板 MB6odBgeZovnNCx3TQ4cWGaIn9e。
-正文只保留：一、笔试题 / 二、简历 / 三、面试评价；面后内容按知识库最新标准生成。"""
+正文顺序：一、AI 初筛 / 二、笔试题 / 三、简历 / 四、面试评价。"""
 import logging
 
 import doubao
@@ -57,6 +57,14 @@ def _ul(t, bold_prefix=""):
     return {"block_type": 12, "bullet": {"elements": elements}}
 
 
+def _ol(t):
+    """飞书原生有序列表；序号由飞书生成，不在文本中手敲。"""
+    return {
+        "block_type": 13,
+        "ordered": {"elements": [{"text_run": {"content": t or ""}}]},
+    }
+
+
 def _section_list(label, items):
     """标准样板：四级标题 + 飞书原生无序列表。"""
     items = [str(x).strip() for x in (items or []) if str(x).strip()]
@@ -65,19 +73,53 @@ def _section_list(label, items):
     return [_h4(label)] + [_ul(x) for x in items]
 
 
+def _screen_list(label, items, empty_text):
+    """AI 初筛沿用标准样例：四级标题 + 飞书原生有序列表。"""
+    items = [str(x).strip() for x in (items or []) if str(x).strip()]
+    if not items:
+        items = [empty_text]
+    return [_h4(label)] + [_ol(x) for x in items]
+
+
+def _screen_fallback(reason):
+    """初筛不可用时仍保留固定四节，避免面评版式随异常变化。"""
+    blocks = [
+        _h2("一、AI 初筛（简历-岗位匹配）"),
+        _p("结论：待定 · 匹配度：待判断"),
+    ]
+    blocks += _screen_list(
+        "硬性门槛", [], f"{reason}，硬性门槛需人工确认。"
+    )
+    blocks += _screen_list(
+        "匹配亮点", [], f"{reason}，暂不判断岗位匹配亮点。"
+    )
+    blocks += _screen_list(
+        "风险与缺口", [], f"{reason}，风险与缺口需人工核验。"
+    )
+    blocks += _screen_list(
+        "面试需验证", [], "结合岗位核心要求，补充验证简历未覆盖的信息。"
+    )
+    return blocks
+
+
 def _block_text(b):
     """取一个块的纯文本(标题块/文本块通用)。"""
-    for key in ("heading4", "heading3", "heading2", "heading1", "text", "bullet"):
+    for key in (
+        "heading4", "heading3", "heading2", "heading1",
+        "text", "bullet", "ordered",
+    ):
         if key in b:
             return "".join(e.get("text_run", {}).get("content", "") for e in b[key].get("elements", []))
     return ""
 
 
 def ai_section(fs, position, fields, position_hint=""):
-    """「二、AI初筛」=简历-岗位匹配检查(玄玄定的边界:只评简历上看得见的,
+    """「一、AI初筛」=简历-岗位匹配检查(玄玄定的边界:只评简历上看得见的,
     不碰沟通/逻辑/临场表现等面试观察维度,也不打分——分数留给面试)。
     产出:约不约面的建议 + 给面试官的考察提示。"""
-    summary = fields.get("简历摘要", "") or "（简历信息有限）"
+    summary = str((fields or {}).get("简历摘要", "") or "").strip()
+    if not summary:
+        return _screen_fallback("未读取到有效简历摘要")
     rubric = standards.rubric_for(fs, position, position_hint)
     p = (
         "你是招聘初筛官,只看简历做「约面前检查」。注意:这是简历阶段,"
@@ -93,34 +135,57 @@ def ai_section(fs, position, fields, position_hint=""):
     )
     try:
         e = doubao.parse_json(doubao.ask(p))
-    except Exception:
-        e = {}
+        if not isinstance(e, dict) or not e.get("约面建议") or not e.get("匹配度"):
+            raise ValueError("AI 初筛缺少约面建议或匹配度")
+    except Exception as error:
+        log.warning("AI 初筛生成失败 position=%s: %s", position, error)
+        return _screen_fallback("AI 初筛暂未生成成功")
     blocks = [
-        _h3("二、AI 初筛（简历-岗位匹配）"),
+        _h2("一、AI 初筛（简历-岗位匹配）"),
         _p(f"结论：{e.get('约面建议', '')} · 匹配度：{e.get('匹配度', '')}"),
     ]
-    blocks += _section_list("硬性门槛", e.get("硬性门槛"))
-    blocks += _section_list("匹配亮点", e.get("匹配亮点"))
-    blocks += _section_list("风险与缺口", e.get("风险与缺口"))
-    blocks += _section_list("面试需验证", e.get("面试需验证"))
+    blocks += _screen_list(
+        "硬性门槛",
+        e.get("硬性门槛"),
+        "简历未提供足够信息核对硬性门槛，需人工确认。",
+    )
+    blocks += _screen_list(
+        "匹配亮点",
+        e.get("匹配亮点"),
+        "简历中未发现可直接确认的岗位匹配亮点。",
+    )
+    blocks += _screen_list(
+        "风险与缺口",
+        e.get("风险与缺口"),
+        "简历中未发现明确风险，仍需结合原件和面试核验。",
+    )
+    blocks += _screen_list(
+        "面试需验证",
+        e.get("面试需验证"),
+        "结合岗位核心要求，补充验证简历未覆盖的信息。",
+    )
     return blocks
 
 
 def generate(fs, name, position, fields, resume_data=None, resume_name="简历.pdf",
              position_hint="", editor_ids=(), editor_names=(), source_eval_url=""):
     interviewer = "、".join(str(x).strip() for x in editor_names if str(x).strip())
-    blocks = [_h2("一、笔试题"),
-              _h2("二、简历")] + _source_link(source_eval_url) + \
-             [_h2("三、面试评价"),
+    screen_blocks = ai_section(fs, position, fields, position_hint)
+    blocks = screen_blocks + \
+             [_h2("二、笔试题"),
+              _h2("三、简历")] + _source_link(source_eval_url) + \
+             [_h2("四、面试评价"),
               _h3(f"一面：{interviewer}" if interviewer else "一面："),
               _h3("二面："), _h3("三面：")]
     title = f"面试评价-{position or 'xx岗位'}-{name or 'xxx'}"
     did, url = fs.create_doc(title, blocks)
 
-    # 把原始简历文件嵌到「二、简历」之后。
+    # AI 初筛块数量会随内容变化；按结构计算，把简历文件插在「三、简历」之后。
     if resume_data:
         try:
-            fs.insert_file_block(did, 2, resume_name, resume_data)
+            fs.insert_file_block(
+                did, len(screen_blocks) + 2, resume_name, resume_data
+            )
         except Exception as e:
             log.warning("面评文档简历嵌入失败 doc=%s file=%s: %s", did, resume_name, e)
     # 秒聘保留 owner；三位 HR 管理人可管理；对应面试官可编辑；其他人默认无权限。
@@ -186,7 +251,9 @@ def ensure_round_heading(fs, doc_id, round_name, interviewer_name=""):
 
     insert_at = len(children)
     for i, cid in enumerate(children):
-        if _block_text(by_id.get(cid, {})).strip().startswith("三、面试评价"):
+        if _block_text(by_id.get(cid, {})).strip().startswith(
+            ("三、面试评价", "四、面试评价")
+        ):
             insert_at = i + 1
             break
     title = f"{round_name}：{interviewer_name}" if interviewer_name else f"{round_name}："
