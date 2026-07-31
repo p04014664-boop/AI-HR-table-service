@@ -202,6 +202,9 @@ def render_round_eval(e, round_name):
     """按标准样板渲染：H4 小节、原生无序列表、结论/评分维度加粗。"""
     blocks = [_bold_p(f"结论：{e.get('结论', '')}"),
               _bold_p("一句话总结：", str(e.get("一句话总结", "") or ""))]
+    salary_departure = str(e.get("薪资状况及离职原因", "") or "").strip()
+    if salary_departure:
+        blocks.append(_p(f"薪资状况及离职原因：{salary_departure}"))
     blocks += _section_list("优势", e.get("优点"))
     blocks += _section_list("不足", e.get("缺点"))
     section_map = (
