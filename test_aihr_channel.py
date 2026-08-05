@@ -43,6 +43,7 @@ class AihrChannelTest(unittest.TestCase):
             )
 
         self.assertEqual(created["渠道"], "AI-HR")
+        self.assertIs(created["AI触达"], False)
         self.assertEqual(created["一面面试官"], [{"id": "ou_interviewer"}])
         self.assertEqual(created["简历筛选"], "通过")
 

@@ -63,7 +63,8 @@ def run(name):
 
     interviewer = (r.get("last_modified_by") or {}).get("id")
 
-    rec = {"姓名": name, "备忘录": "AI约面同步"}
+    # 新建记录不应继承多维表格 checkbox 的默认勾选，触达必须由 HR 明确授权。
+    rec = {"姓名": name, "备忘录": "AI约面同步", "AI触达": False}
     if j.get("岗位") in positions: rec["岗位"] = j["岗位"]
     if j.get("大类") in categories: rec["岗位大类"] = j["大类"]
     if j.get("渠道") in channels: rec["渠道"] = j["渠道"]

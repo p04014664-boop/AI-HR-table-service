@@ -283,7 +283,9 @@ def _do_sync(full, opts, interviewer, cid, f):
     concl = _cell(f.get("AI HR结论"))
     if interviewer is None:
         interviewer = (full.get("last_modified_by") or {}).get("id")
-    rec = {"姓名": name, "备忘录": "AI约面同步", "渠道": "AI-HR"}
+    # 多维表格的 checkbox 默认值可能被配置成 true；新建候选人不能因此自动授权触达。
+    # 只有 HR 在表格里明确勾选「AI触达」后，rule2 才允许调用触达服务。
+    rec = {"姓名": name, "备忘录": "AI约面同步", "渠道": "AI-HR", "AI触达": False}
     if phone:
         rec["联系方式"] = phone
     if "通过" in concl and "通过" in screen:
@@ -1045,7 +1047,8 @@ def rule3_manual_resume(records):
         except Exception as e:
             log.warning(f"手动简历解析失败: {e}")
             continue
-        rec = {"备忘录": "手动简历·AI解析"}
+        # 手动上传简历只负责建档和解析，不隐式授权 AI 联系候选人。
+        rec = {"备忘录": "手动简历·AI解析", "AI触达": False}
         if fields.get("姓名"):
             rec["姓名"] = fields["姓名"]
         if fields.get("手机号"):
