@@ -619,7 +619,7 @@ def rule8_time_change(records):
                 elif j.get("retryReach"):
                     _invite(rid, f, rnd)
                     way = "候选人还没会话,已走重触达通知"
-                elif j.get("conflict") or j.get("calendarCheckFailed"):
+                elif j.get("conflict") or j.get("calendarCheckFailed") or j.get("calendarUpdateFailed"):
                     # 冲突/无法校验时回退表格时间，保证表格、任务和日程不出现两套时间。
                     fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {f"{rnd}时间": old})
                     _remind(f"{_at_of(r, f)}候选人【{name}】改期未生效：{j.get('msg') or '面试官日历校验失败'}。表格时间已恢复，请重新选择。")
