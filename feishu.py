@@ -315,7 +315,7 @@ class Feishu:
             headers=self._h(), params={"type": "docx"},
             json={"link_share_entity": "closed", "external_access": False,
                   "invite_external": False, "share_entity": "only_full_access",
-                  "security_entity": "only_full_access"}, timeout=30,
+                  "security_entity": "anyone_can_edit"}, timeout=30,
         ).json()
         if r.get("code") != 0:
             raise RuntimeError(f"收紧面评权限: {r.get('code')} {r.get('msg')}")
