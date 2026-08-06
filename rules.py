@@ -3,6 +3,7 @@ import os
 import json
 import logging
 import re
+import time as _t
 import requests
 from config import cfg
 from feishu import Feishu
@@ -576,6 +577,8 @@ def rule8_time_change(records):
     reached = set(state["reached"])
     invited = state.setdefault("round_invited", {})
     known_time = state.setdefault("known_time", {})
+    pending = state.setdefault("pending_time_change", {})
+    settle_sec = 10
     done = 0
     for r in records:
         rid = r["record_id"]
@@ -591,6 +594,15 @@ def rule8_time_change(records):
             known_time[rid] = cur  # 首次登记,不触发
             continue
         if cur == old:
+            pending.pop(rid, None)
+            continue
+        cur_key = str(cur)
+        item = pending.get(rid)
+        if not item or str(item.get("time")) != cur_key:
+            # 面试官可能连续调整几次，先等一个短窗口，只处理最终时间。
+            pending[rid] = {"time": cur, "old": old, "seen_at": _t.time()}
+            continue
+        if _t.time() - float(item.get("seen_at", 0)) < settle_sec:
             continue
         name = _cell(f.get("姓名"))
         if cfg.DRY_RUN:
@@ -604,9 +616,19 @@ def rule8_time_change(records):
                 j = resp.json() if resp.ok else {}
                 if j.get("ok"):
                     way = "已直接推送给候选人确认"
-                else:
+                elif j.get("retryReach"):
                     _invite(rid, f, rnd)
                     way = "候选人还没会话,已走重触达通知"
+                elif j.get("conflict") or j.get("calendarCheckFailed"):
+                    # 冲突/无法校验时回退表格时间，保证表格、任务和日程不出现两套时间。
+                    fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {f"{rnd}时间": old})
+                    _remind(f"{_at_of(r, f)}候选人【{name}】改期未生效：{j.get('msg') or '面试官日历校验失败'}。表格时间已恢复，请重新选择。")
+                    known_time[rid] = old
+                    pending.pop(rid, None)
+                    done += 1
+                    continue
+                else:
+                    raise RuntimeError(j.get("msg") or f"改期通知失败({resp.status_code})")
                 fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"触达状态": "已发邀约"})
                 _remind(f"候选人【{name}】的{rnd}时间已改,{way}。")
                 log.info(f"规则⑧ {name} {rnd}改期通知({way})")
@@ -614,6 +636,7 @@ def rule8_time_change(records):
                 log.warning(f"  {name} 改期通知失败: {e}")
                 continue
         known_time[rid] = cur
+        pending.pop(rid, None)
         done += 1
     _save_state(state)
     return done
