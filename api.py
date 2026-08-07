@@ -2,14 +2,20 @@
 分工铁律:触达服务不碰表格,回填进度/标记转人工都调这里;本服务不碰 Mongo/不对外发消息。
 - POST /progress/backfill  回填进度/备忘录 {dataId?, phone?, event, note, status?, interviewTime?, meetingLink?}
 - POST /progress/handover  转人工 {dataId?, phone?, reason, reasonText, candidateReply?}
-- GET  /health
+- POST /table-event        AI-HR 表自动化回调(HR评估变约面 → 秒建)
+- GET  /health             探活(无需鉴权)
+- GET  /kb                 候选人FAQ知识库文本
+- GET  /candidate          候选人卡片(纯读,聚合聊天侧边栏用)?dataId=|phone=  ⚠需 X-AIHR-Token
+- GET  /candidate/resume   简历附件流式代理(飞书原始 url 需 Bearer 头,浏览器点不开)⚠需 X-AIHR-Token
 """
 import json
 import logging
 import re
+import secrets
 import threading
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs, quote
 from config import cfg
 from feishu import Feishu
 
@@ -24,6 +30,72 @@ def _cell(v):
     if isinstance(v, dict):
         return v.get("text") or v.get("link") or ""
     return v if isinstance(v, str) else ""
+
+
+def _link(v):
+    """取超链接单元格的 url(面试评价/逐字稿这类字段,侧边栏要能点开,所以优先返回 link)。"""
+    if isinstance(v, dict):
+        return v.get("link") or v.get("url") or v.get("text") or ""
+    if isinstance(v, list):
+        for x in v:
+            if isinstance(x, dict) and (x.get("link") or x.get("url")):
+                return x.get("link") or x.get("url")
+        return _cell(v)
+    return v if isinstance(v, str) else ""
+
+
+def _auth_ok(headers):
+    """只读候选人接口鉴权:共享 token(X-AIHR-Token)。
+    cfg.API_TOKEN 未配置时 fail-closed 一律拒绝——该接口返回手机号等 PII,不能裸奔公网。
+    headers 支持 dict 与 http.client.HTTPMessage(后者查找不区分大小写)。"""
+    tok = (cfg.API_TOKEN or "").strip()
+    if not tok:
+        return False
+    got = (headers.get("X-AIHR-Token") or "").strip()
+    return bool(got) and secrets.compare_digest(got, tok)
+
+
+def _candidate(data_id, phone):
+    """候选人卡片(纯读)。按 dataId/手机号定位进度表,返回聚合聊天侧边栏展示字段。
+    严格只读:不写表、不推进任何状态。简历附件只给自家代理路径(飞书原始 url 需 Bearer 头,
+    浏览器直接点打不开),真正下载走 /candidate/resume。"""
+    if not str(data_id or "").strip() and not str(phone or "").strip():
+        return {"found": False}
+    rid, f = _locate(data_id, phone)
+    if not rid:
+        return {"found": False}
+    att = f.get("简历") if isinstance(f.get("简历"), list) else None
+    first = att[0] if att else None
+    return {
+        "found": True,
+        "dataId": rid,
+        "name": _cell(f.get("姓名")),
+        "contact": _cell(f.get("联系方式")),
+        "position": _cell(f.get("岗位")),
+        "positionCategory": _cell(f.get("岗位大类")),
+        "identity": _cell(f.get("候选人身份")),
+        "channel": _cell(f.get("渠道")),
+        "screening": _cell(f.get("简历筛选")),
+        "interviewer": _cell(f.get("一面面试官")),
+        "reachStatus": _cell(f.get("触达状态")),
+        "memo": _cell(f.get("备忘录")),
+        "evalDoc": _link(f.get("面试评价")),
+        "transcript": _link(f.get("逐字稿链接")),
+        "hasResume": bool(first),
+        "resumeName": (first.get("name") or "") if first else "",
+        "resumeUrl": f"/candidate/resume?dataId={rid}" if first else "",
+    }
+
+
+def _resume_bytes(data_id, phone):
+    """取简历附件原始字节 + 文件名。返回 (bytes, name) 或 (None, '')。"""
+    rid, f = _locate(data_id, phone)
+    if not rid:
+        return None, ""
+    att = f.get("简历") if isinstance(f.get("简历"), list) else None
+    if not att:
+        return None, ""
+    return fs.download_attachment(att[0]), (att[0].get("name") or "简历.pdf")
 
 
 def _locate(data_id, phone):
@@ -214,13 +286,42 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_file(self, data, name):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        # filename* 用 RFC5987 编码,中文名不乱码
+        self.send_header("Content-Disposition",
+                         f"inline; filename*=UTF-8''{quote(name)}")
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
-        if self.path.rstrip("/") in ("", "/health"):
+        u = urlparse(self.path)
+        path = u.path.rstrip("/")
+        if path in ("", "/health"):
             return self._send(200, {"ok": True, "service": "aihr-table", "dry_run": cfg.DRY_RUN})
-        if self.path.rstrip("/") == "/kb":
+        if path == "/kb":
             try:
                 return self._send(200, {"ok": True, "kb": _load_kb()})
             except Exception as e:
+                return self._send(500, {"ok": False, "msg": str(e)})
+        # 只读候选人卡片 / 简历附件:含 PII,必须带 X-AIHR-Token
+        if path in ("/candidate", "/candidate/resume"):
+            if not _auth_ok(self.headers):
+                return self._send(401, {"ok": False, "msg": "unauthorized"})
+            q = parse_qs(u.query)
+            data_id = (q.get("dataId") or [""])[0]
+            phone = (q.get("phone") or [""])[0]
+            try:
+                if path == "/candidate":
+                    return self._send(200, _candidate(data_id, phone))
+                data, name = _resume_bytes(data_id, phone)
+                if not data:
+                    return self._send(404, {"ok": False, "msg": "无简历附件"})
+                return self._send_file(data, name)
+            except Exception as e:
+                log.error(f"接口异常 {self.path}: {e}")
                 return self._send(500, {"ok": False, "msg": str(e)})
         return self._send(404, {"ok": False, "msg": "not found"})
 
@@ -254,5 +355,7 @@ def start():
     srv = ThreadingHTTPServer(("0.0.0.0", cfg.API_PORT), _Handler)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
-    log.info(f"HTTP 接口已启动 :{cfg.API_PORT} (/progress/backfill /progress/handover /health)")
+    log.info(f"HTTP 接口已启动 :{cfg.API_PORT} "
+             f"(/progress/backfill /progress/handover /health /kb /candidate)"
+             f"{'' if cfg.API_TOKEN else ' ⚠未配置 API_TOKEN,/candidate 将一律 401'}")
     return srv
