@@ -6,7 +6,7 @@
 
 用法（在配好 .env 的机器/容器里跑）：
     python3 verify_mianping_folder.py                 # 只读预检：映射是否可解析、文件夹是否可达
-    python3 verify_mianping_folder.py --apply         # 真建一篇测试文档 → 移入 → 回读 → 删除
+    python3 verify_mianping_folder.py --apply         # 真建一篇测试文档 → 回读确认 → 删除
     python3 verify_mianping_folder.py --apply --keep  # 同上但保留测试文档，便于人工在界面确认
 
 只读预检不产生任何写操作。--apply 会建/删一篇标题带 [归档验收] 的测试文档，不碰任何候选人。
@@ -23,10 +23,26 @@ from feishu import Feishu, BASE
 TEST_TITLE = "[归档验收] 秒聘面评归档测试-可删除"
 
 
+def _skip(tok):
+    """映射值 '-'/'none' 是「显式不归档」的记法，不是文件夹 token，别拿去查可达性。"""
+    return str(tok or "").strip().lower() in ("-", "none")
+
+
+def _mask(tok):
+    """folder token 打码：留尾 6 位够核对落点，又不至于把完整位置标识打进日志/截图。"""
+    return f"…{tok[-6:]}" if tok and len(tok) > 6 else (tok or "")
+
+
 def _folders():
-    """待验收的 (标签, folder_token) 列表：配置里的全部映射 + 默认目录，去重。"""
+    """待验收的 (标签, folder_token) 列表：配置里的全部映射 + 默认目录，去重。
+
+    显式不归档的项(值为 '-')要排除：否则高管那几个岗位会被当成 token 去查，
+    必然报「文件夹不可达」，线上一配就是 3 个假失败。
+    """
     out, seen = [], set()
     for key, tok in (cfg.MIANPING_FOLDERS or {}).items():
+        if _skip(tok):
+            continue   # 上面映射清单已标「(显式不归档)」，这里不必再刷一遍
         if tok not in seen:
             seen.add(tok)
             out.append((key, tok))
@@ -91,19 +107,30 @@ def main():
         print("  未配置 MIANPING_FOLDERS / MIANPING_FOLDER_DEFAULT：归档关闭，面评仍建在应用空间。")
         return 0
     for key, tok in (cfg.MIANPING_FOLDERS or {}).items():
-        print(f"  {key} → {tok}")
+        print(f"  {key} → {'(显式不归档)' if _skip(tok) else _mask(tok)}")
     if cfg.MIANPING_FOLDER_DEFAULT:
-        print(f"  (默认目录) → {cfg.MIANPING_FOLDER_DEFAULT}")
+        print(f"  (默认目录) → {_mask(cfg.MIANPING_FOLDER_DEFAULT)}")
 
-    # 抽样核对解析优先级，确认线上配置真按预期落点
-    for pos, cat in (("后端工程师", "研发"), ("HR", "职能")):
-        print(f"  解析 岗位={pos} 大类={cat} → {mianping.folder_for(cfg, pos, cat) or '(不归档)'}")
+    # 抽样核对解析优先级，确认线上配置真按预期落点。
+    # 大类必须写进度表里的真值(「研发团队」而不是「研发」)，否则这里会显示「不归档」，
+    # 把正常的配置误报成坏的——键写错正是这个功能最容易犯的错，样例本身不能先犯。
+    for pos, cat in (("后端工程师", "研发团队"), ("HR", "职能团队"),
+                     ("财务专员", "职能团队"), ("COO", "商业化团队")):
+        got = mianping.folder_for(cfg, pos, cat)
+        print(f"  解析 岗位={pos} 大类={cat} → {_mask(got) if got else '(不归档·留应用空间)'}")
 
     fs = Feishu()
+    try:      # 没有应用凭据时给一句人话，别甩 traceback：这脚本本来就是给人跑来看结论的
+        fs.token()
+    except Exception as e:
+        print(f"\n取应用 token 失败，后面的真实链路检查跑不了：{e}")
+        print("→ 这台机器没有 FEISHU_APP_ID/SECRET。请在生产容器里跑，或先 source 线上 .env。")
+        return 1
+
     bad = 0
     for label, tok in _folders():
         ok, info = _folder_reachable(fs, tok)
-        print(f"\n== {label} {tok} ==")
+        print(f"\n== {label} {_mask(tok)} ==")
         print(f"  文件夹可达: {'OK' if ok else 'FAIL'} {info}")
         if not ok:
             print("  → 让文件夹 owner 把「句子秒聘」加为协作者（可编辑），并确认应用有 move 权限。")
