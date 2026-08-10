@@ -7,17 +7,43 @@
 而且真实 folder token 不该进仓库(本仓库是 public)。所以跑之前先 source 线上 .env。
 
 用法：
-    python3 check_folder_routing.py pairs.json           # 落点表 + 覆盖率
-    python3 check_folder_routing.py pairs.json --names    # 额外调飞书取文件夹标题(需应用凭据)
+    python3 check_folder_routing.py                      # 自己读进度表取真实组合(推荐)
+    python3 check_folder_routing.py --names              # 额外取文件夹标题，输出更好读
+    python3 check_folder_routing.py pairs.json           # 用离线快照跑，不连飞书
 
-pairs.json 格式：[["岗位","岗位大类",条数], ...]，由只读拉表脚本生成。
-纯计算 + 可选的只读取标题，不建不改任何文档。
+pairs.json 格式：[["岗位","岗位大类",条数], ...]。不给文件就直接翻页读 PROG_APP/PROG_TABLE
+自己统计——别依赖手工产出的中间文件，否则接手的人拿到的是个跑不起来的脚本。
+全程只读，不建不改任何文档和记录。
 """
 import json
 import sys
+from collections import Counter
 
 import mianping
 from config import cfg
+
+
+def _cell(v):
+    """字段原值 → 文本。单选字段可能是 str / [{'text':..}] / [{'name':..}] / {'text':..}。"""
+    if isinstance(v, list):
+        return " ".join((x.get("text") or x.get("name", "")) if isinstance(x, dict) else str(x)
+                        for x in v)
+    if isinstance(v, dict):
+        return v.get("text") or ""
+    return v if isinstance(v, str) else ""
+
+
+def _fetch_pairs():
+    """只读翻页读招聘进度表，统计 (岗位, 岗位大类) 组合。返回 [[岗位, 大类, 条数], ...]。"""
+    from feishu import Feishu
+    fs = Feishu()
+    recs = fs.list_records(cfg.PROG_APP, cfg.PROG_TABLE)
+    c = Counter()
+    for it in recs:
+        f = it.get("fields", {}) or {}
+        c[(_cell(f.get("岗位")), _cell(f.get("岗位大类")))] += 1
+    print(f"读进度表：{len(recs)} 条记录 / {len(c)} 种岗位×大类组合")
+    return [[p, cat, n] for (p, cat), n in c.most_common()]
 
 
 def _titles(tokens):
@@ -47,8 +73,7 @@ def _mask(tok):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     want_names = "--names" in sys.argv
-    path = args[0] if args else "pairs.json"
-    pairs = json.load(open(path))
+    pairs = json.load(open(args[0])) if args else _fetch_pairs()
 
     mapping = cfg.MIANPING_FOLDERS or {}
     default = cfg.MIANPING_FOLDER_DEFAULT
