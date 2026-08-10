@@ -167,8 +167,47 @@ def ai_section(fs, position, fields, position_hint=""):
     return blocks
 
 
+def _keys(v):
+    """把字段原值归一成一组可用于查表的候选键。
+
+    为什么要它：进度表的单选字段取出来有好几种形态——'研发团队'、[{'text': '研发团队'}]、
+    [{'name': ...}]、{'text': ...}，取决于调用方有没有先过 rules._cell(实际有两处没过)。
+    不归一的话 str() 出来是 "[{'text': '研发团队'}]"，匹配不上任何映射键 →
+    静默不归档而且不报错，几周后才会有人发现。所以在这里收口，别指望每个调用点都记得包。
+    """
+    out = []
+    for x in (v if isinstance(v, list) else [v]):
+        if isinstance(x, dict):
+            x = x.get("text") or x.get("name") or ""
+        s = str(x or "").strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def folder_for(cfg, position, category=""):
+    """面评归档目录：具体【岗位】的映射优先，其次【岗位大类】(如「研发团队」)，最后默认值。
+    没配任何映射时返回 ''，即沿用旧行为(建在秒聘应用空间、不归档)。
+
+    注意映射键要写进度表字段的真值:文件夹叫「研发」但【岗位大类】的值是「研发团队」。
+    另外「HR」和「财务」同属大类「职能团队」却是两个文件夹，只能靠【岗位】级映射区分。
+
+    映射值写 '-' = 显式不归档(留在秒聘应用空间)，用于高管等敏感岗位:
+    配了兜底目录之后，没映射的岗位都会被兜进兜底目录，没法表达「这个岗位故意别归档」。
+    留在应用空间是可见面最窄的落点——只有 MIANPING_MANAGERS 和显式加进去的面试官能看;
+    而飞书子文件夹继承父文件夹协作者，父目录的可见范围 ⊇ 任何单个岗位文件夹，并不更私密。
+    """
+    mapping = getattr(cfg, "MIANPING_FOLDERS", None) or {}
+    for key in _keys(position) + _keys(category):
+        v = mapping.get(key)
+        if v:
+            return "" if v.strip().lower() in ("-", "none") else v
+    return getattr(cfg, "MIANPING_FOLDER_DEFAULT", "") or ""
+
+
 def generate(fs, name, position, fields, resume_data=None, resume_name="简历.pdf",
-             position_hint="", editor_ids=(), editor_names=(), source_eval_url=""):
+             position_hint="", editor_ids=(), editor_names=(), source_eval_url="",
+             category=""):
     interviewer = "、".join(str(x).strip() for x in editor_names if str(x).strip())
     screen_blocks = ai_section(fs, position, fields, position_hint)
     blocks = screen_blocks + \
@@ -178,7 +217,10 @@ def generate(fs, name, position, fields, resume_data=None, resume_name="简历.p
               _h3(f"一面：{interviewer}" if interviewer else "一面："),
               _h3("二面："), _h3("三面：")]
     title = f"面试评价-{position or 'xx岗位'}-{name or 'xxx'}"
-    did, url = fs.create_doc(title, blocks)
+    from config import cfg
+    # 未配置归档目录时不传该参数，保持与旧调用方/测试替身完全兼容
+    folder = folder_for(cfg, position, category)
+    did, url = fs.create_doc(title, blocks, **({"folder_token": folder} if folder else {}))
 
     # AI 初筛块数量会随内容变化；按结构计算，把简历文件插在「三、简历」之后。
     if resume_data:

@@ -8,6 +8,19 @@ def _bool(v, default=False):
     return str(v).lower() in ("1", "true", "yes", "on")
 
 
+def _kv(s):
+    """解析「键=值,键=值」为 dict(用于岗位大类/岗位 → 文件夹 token 映射)。空值忽略。"""
+    out = {}
+    for pair in str(s or "").split(","):
+        if "=" not in pair:
+            continue
+        k, v = pair.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if k and v:
+            out[k] = v
+    return out
+
+
 class Config:
     # 飞书应用身份（句子秒聘）—— 上线用这个，绝不用任何人的 CLI/登录
     FEISHU_APP_ID = os.environ.get("FEISHU_APP_ID", "")
@@ -47,9 +60,17 @@ class Config:
             "MIANPING_MANAGERS",
             "ou_146bdcf93605195ad5cfc7178e276618,"
             "ou_5f7adcf09aed1d7a7b4d6b2ee896c6d9,"
-            "ou_e0189866c0cea23f79a0b0bc07a65ca5",
+            "ou_e0189866c0cea23f79a0b0bc07a65ca5,"
+            "ou_ddfc2193b4cfb2ad09a653f7d3b99e50",
         ).split(",") if x.strip()
     )
+
+    # 面评文档归档：岗位/岗位大类 → 飞书文件夹 token，形如「研发=Tzxp...,后端工程师=xxxx」。
+    # 具体【岗位】优先，其次【岗位大类】，都没配则用 MIANPING_FOLDER_DEFAULT；全空=沿用旧行为
+    # (建在秒聘应用自己的空间，不归档)。归档失败只告警，不影响面评生成和权限设置。
+    # ⚠归档目标文件夹必须把「句子秒聘」应用加为协作者(可编辑)，否则 move 会被拒。
+    MIANPING_FOLDERS = _kv(os.environ.get("MIANPING_FOLDERS", ""))
+    MIANPING_FOLDER_DEFAULT = os.environ.get("MIANPING_FOLDER_DEFAULT", "").strip()
 
     # 对外 HTTP 接口端口(触达服务回调 /progress/backfill /progress/handover)
     API_PORT = int(os.environ.get("API_PORT", "8090"))

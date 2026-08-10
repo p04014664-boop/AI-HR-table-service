@@ -209,7 +209,8 @@ def _enrich_candidate(rid, name, f, opts, phone_written):
         url = mianping.generate(
             fs, name, std_pos, fields or f, data, fname,
             editor_ids=editors, editor_names=editor_names,
-            source_eval_url=source_eval_url)
+            source_eval_url=source_eval_url,
+            category=patch.get("岗位大类") or _cell(pf.get("岗位大类")))
         fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"面试评价": url})
         log.info(f"  ✅ 秒聘正式面评已新建: {name} → {url}")
     except Exception as e:
@@ -915,7 +916,8 @@ def rule9_interview_eval(records):
                         pass
                 url = mianping.generate(
                     fs, name, pos, fr, data, fname,
-                    editor_ids=interviewer_ids, editor_names=interviewer_names)
+                    editor_ids=interviewer_ids, editor_names=interviewer_names,
+                    category=_cell(f.get("岗位大类")))
                 fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, rid, {"面试评价": url})
                 state.setdefault("mianping_docs", {})[rid] = url
                 did = _RE_DOC.search(url).group(1)
@@ -1095,7 +1097,8 @@ def rule3_manual_resume(records):
                 url = mianping.generate(
                     fs, rec.get("姓名", ""), rec.get("岗位", ""), fields, data,
                     att[0].get("name", "简历.pdf"), position_hint=pos_hint,
-                    editor_ids=editors, editor_names=editor_names)
+                    editor_ids=editors, editor_names=editor_names,
+                    category=rec.get("岗位大类", ""))
                 title = f"面试评价-{rec.get('岗位') or 'xx岗位'}-{rec.get('姓名') or 'xxx'}"
                 rec["面试评价"] = _mianping_cell(title, url)
             except Exception as e:

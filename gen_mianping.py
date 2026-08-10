@@ -20,6 +20,7 @@ for r in fs.list_records(cfg.PROG_APP, cfg.PROG_TABLE):
     editors, editor_names = _people(f.get("一面面试官"))
     url = mianping.generate(fs, name or fields.get("姓名", ""), _cell(f.get("岗位")),
                             fields, data, att[0].get("name", "简历.pdf"),
-                            editor_ids=editors, editor_names=editor_names)
+                            editor_ids=editors, editor_names=editor_names,
+                            category=_cell(f.get("岗位大类")))
     fs.update_record(cfg.PROG_APP, cfg.PROG_TABLE, r["record_id"], {"面试评价": url})
     log.info(f"✅ {name or fields.get('姓名', '?')}（{_cell(f.get('岗位')) or '岗位待定'}）面评: {url}")

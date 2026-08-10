@@ -1,9 +1,11 @@
 """飞书客户端：应用身份(tenant_access_token)。多维表格读写删 + 附件上传下载。"""
+import logging
 import time
 import requests
 from config import cfg
 
 BASE = "https://open.feishu.cn/open-apis"
+log = logging.getLogger("feishu")
 
 
 class Feishu:
@@ -190,10 +192,41 @@ class Feishu:
             raise RuntimeError(f"doc_title: {r.get('code')} {r.get('msg')}")
         return r["data"]["document"].get("title", "")
 
-    def create_doc(self, title, blocks):
-        """创建一篇 docx 文档并写入内容块，返回 (document_id, url)。blocks 见 docx 块结构。"""
+    def move_file(self, file_token, folder_token, file_type="docx"):
+        """把云文档移到指定文件夹。需要应用对该文件夹有编辑权限(把秒聘加为文件夹协作者)。"""
+        r = requests.post(
+            f"{BASE}/drive/v1/files/{file_token}/move",
+            headers=self._h(),
+            json={"type": file_type, "folder_token": folder_token}, timeout=30,
+        ).json()
+        if r.get("code") != 0:
+            raise RuntimeError(f"move_file({file_token}→{folder_token}): {r.get('code')} {r.get('msg')}")
+        return True
+
+    def create_doc(self, title, blocks, folder_token=""):
+        """创建一篇 docx 文档并写入内容块，返回 (document_id, url)。blocks 见 docx 块结构。
+
+        folder_token 指定归档目录，直接一步建进去(2026-08-10 实测：秒聘被加为该文件夹
+        协作者·可编辑后可直接指定，文档不会先落在应用空间)。
+        若该文件夹没给应用权限，则退回「建在应用空间 + 尝试 move」，两步都失败也只告警：
+        面评必须照样生成，不能因为归档问题丢掉候选人评价。
+        """
+        body = {"title": title}
+        if folder_token:
+            body["folder_token"] = folder_token
         r = requests.post(f"{BASE}/docx/v1/documents", headers=self._h(),
-                          json={"title": title}, timeout=30).json()
+                          json=body, timeout=30).json()
+        if r.get("code") != 0 and folder_token:
+            log.warning("面评直接建到文件夹 %s 失败(%s %s)，退回建在应用空间后尝试归档",
+                        folder_token, r.get("code"), r.get("msg"))
+            r = requests.post(f"{BASE}/docx/v1/documents", headers=self._h(),
+                              json={"title": title}, timeout=30).json()
+            if r.get("code") == 0:
+                try:
+                    self.move_file(r["data"]["document"]["document_id"], folder_token)
+                except Exception as e:
+                    log.warning("面评归档到文件夹 %s 失败(文档已建，待补应用权限): %s",
+                                folder_token, e)
         if r.get("code") != 0:
             raise RuntimeError(f"create_doc: {r.get('code')} {r.get('msg')}")
         did = r["data"]["document"]["document_id"]
