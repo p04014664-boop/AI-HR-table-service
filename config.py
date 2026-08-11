@@ -54,6 +54,10 @@ class Config:
     # 对外 HTTP 接口端口(触达服务回调 /progress/backfill /progress/handover)
     API_PORT = int(os.environ.get("API_PORT", "8090"))
 
+    # 只读候选人接口(/candidate)的共享 token。返回手机号等 PII,未配置则该接口一律 401
+    # (fail-closed:宁可不可用,也不裸奔)。/health 不校验,探活不受影响。
+    API_TOKEN = os.environ.get("API_TOKEN", "")
+
     # 候选人FAQ知识库数据表(同 PROG_APP 这个 base;/kb 接口实时读它喂给触达对话)
     KB_TABLE = os.environ.get("KB_TABLE_ID", "tblogUqdG4hxuZ9f")
 
