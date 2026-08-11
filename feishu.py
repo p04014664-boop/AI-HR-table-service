@@ -348,7 +348,18 @@ class Feishu:
             headers=self._h(), params={"type": "docx"},
             json={"link_share_entity": "closed", "external_access": False,
                   "invite_external": False, "share_entity": "only_full_access",
-                  "security_entity": "anyone_can_edit"}, timeout=30,
+                  # security_entity 管「谁能复制/导出/打印」，三档:
+                  #   anyone_can_view  能看的人都能复制  ← 用这档
+                  #   anyone_can_edit  只有能编辑的人能复制
+                  #   only_full_access 只有管理员能复制
+                  # 别再往回调档:秒聘只给管理员 full_access、面试官 edit，其他同事是靠
+                  # 文件夹继承来的「可阅读」。调成 anyone_can_edit 的话这些人一律复制不了,
+                  # 症状是线上两次报障的「除了管理员都不能复制粘贴」——8/06 那次修复
+                  # 从 only_full_access 往上调,停在 anyone_can_edit 上,等于没修好。
+                  # 2025 年那批老面评一直是 anyone_can_view、一直能复制，对齐它。
+                  # 可见范围本身由协作者+文件夹继承控制，这档只管「看到之后能不能复制」，
+                  # 放开它不会让多一个人看到文档;link_share 仍是 closed，不产生公开链接。
+                  "security_entity": "anyone_can_view"}, timeout=30,
         ).json()
         if r.get("code") != 0:
             raise RuntimeError(f"收紧面评权限: {r.get('code')} {r.get('msg')}")
