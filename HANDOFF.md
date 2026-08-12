@@ -6,6 +6,17 @@
 
 给接手同事/另一个工具。看这份 + `PRODUCT.md` + `README.md` 就能接。
 
+## 🟡 PR 自动检查 · 本地完成，待取得 GitHub 写入能力后提 PR（2026-08-12·周子杰 Codex）
+
+- 主需求文档 revision 153 第五节把「PR 自动检查」列为 P1 待开发；本轮选定该项，不触达候选人、不修改飞书 Base、不读取生产配置。
+- 表格服务分支 `feat/pr-auto-checks`、提交 `aac1ca3`：新增 `.github/workflows/ci.yml`，PR 和 `main` 推送时使用 Python 3.11，依次安装 `requirements.txt`、编译全部受 Git 跟踪的 Python 文件、运行全部 `unittest`。
+- 触达服务分支 `feat/pr-auto-checks`、提交 `d9ec991`：新增 `.github/workflows/ci.yml`，PR 和 `master` 推送时使用 Node.js 20，执行 `npm ci` 和 `npm run test:regression`（含 NestJS 构建）。
+- 本地隔离验证：表格服务 `py_compile` 通过、95/95 测试通过；触达服务从 Node.js 官方发布包校验 SHA-256 后运行，NestJS 构建通过、57/57 回归通过；两份 YAML 均通过解析与 `git diff --check`。
+- 已知风险：首次上 GitHub Actions 后仍需确认仓库 Actions 权限、当前 action 主版本和依赖缓存行为；测试只覆盖本地 mock/回归，不代替飞书、秒回、Mongo 或真实候选人链路。
+- 回滚：两个仓库分别回退新增工作流提交，或在未合并前关闭 PR；不涉及数据迁移、环境变量、部署和生产回滚。
+- 当前阻塞：本机 HTTPS Git 无凭据、SSH 22 不可用、浏览器实例不可用，两个分支尚未推到远端，PR 尚未创建。取得 GitHub 写入能力后，先推分支并创建两个 PR，观察 PR 首次 CI 全绿；香蕉大王审核后再决定是否合并。
+- 飞书主需求文档尚未回写。按权限边界，拟在第五节把「PR 自动检查」改为「待验收」，附两个 PR、测试结果、风险与回滚；需香蕉大王明确确认后才能写入并回读 revision。
+
 ## 🔴 AI 初筛恢复为面评第一段 · 已真实验证，待玄玄验收（2026-07-30·Codex）
 
 - 李佳芮认可 AI 初筛价值；新面评固定顺序改为：一、AI 初筛（简历-岗位匹配）→ 二、笔试题 → 三、简历 → 四、面试评价。
