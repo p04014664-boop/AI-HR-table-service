@@ -6,6 +6,18 @@
 
 给接手同事/另一个工具。看这份 + `PRODUCT.md` + `README.md` 就能接。
 
+## 🟡 PR 自动检查 · 两个 PR 已提交，待香蕉大王审核（2026-08-12·周子杰 Codex）
+
+- 主需求文档 revision 153 第五节把「PR 自动检查」列为 P1 待开发；本轮选定该项，不触达候选人、不修改飞书 Base、不读取生产配置。
+- 表格服务 PR #27：`https://github.com/p04014664-boop/AI-HR-table-service/pull/27`。分支 `feat/pr-auto-checks`，提交 `aac1ca3`、`55dffe1`：新增 `.github/workflows/ci.yml`，PR 和 `main` 推送时使用 Python 3.11，依次安装 `requirements.txt`、编译全部受 Git 跟踪的 Python 文件、运行全部 `unittest`。
+- 触达服务 PR #10：`https://github.com/JhjInsist/AI-HR/pull/10`。分支 `feat/pr-auto-checks`，提交 `d9ec991`：新增 `.github/workflows/ci.yml`，PR 和 `master` 推送时使用 Node.js 20，执行 `npm ci` 和 `npm run test:regression`（含 NestJS 构建）。
+- 本地隔离验证：表格服务 `py_compile` 通过、95/95 测试通过；触达服务从 Node.js 官方发布包校验 SHA-256 后运行，NestJS 构建通过、57/57 回归通过；两份 YAML 均通过解析与 `git diff --check`。
+- GitHub Actions 隔离验证也已通过：触达服务运行 `31590545824` 的依赖安装、构建和回归步骤全部成功；表格服务运行 `31590559616` 的依赖安装、编译和测试步骤全部成功。首次引入工作流时 GitHub 不会用 PR 分支中新出现的工作流检查该 PR，因此在两个 fork 的临时分支运行同一工作流，并把证据评论到对应 PR。
+- 已知风险：首次上 GitHub Actions 后仍需确认仓库 Actions 权限、当前 action 主版本和依赖缓存行为；测试只覆盖本地 mock/回归，不代替飞书、秒回、Mongo 或真实候选人链路。
+- 回滚：两个仓库分别回退新增工作流提交，或在未合并前关闭 PR；不涉及数据迁移、环境变量、部署和生产回滚。
+- 当前状态：两个 PR 均为 Open，未合并、未部署。下一步由香蕉大王审核；合并后观察原仓库主分支首次 CI，再决定是否把检查设为分支保护必选项。
+- 飞书主需求文档尚未回写。按权限边界，拟在第五节把「PR 自动检查」改为「待验收」，附两个 PR、测试结果、风险与回滚；需香蕉大王明确确认后才能写入并回读 revision。当前 revision 仍为 153。
+
 ## 🔴 AI 初筛恢复为面评第一段 · 已真实验证，待玄玄验收（2026-07-30·Codex）
 
 - 李佳芮认可 AI 初筛价值；新面评固定顺序改为：一、AI 初筛（简历-岗位匹配）→ 二、笔试题 → 三、简历 → 四、面试评价。
