@@ -6,6 +6,12 @@
 
 给接手同事/另一个工具。看这份 + `PRODUCT.md` + `README.md` 就能接。
 
+## 🟡 线上版本可见 · 待 PR 审核（2026-08-13·周子杰 Codex）
+
+- `/health` 新增公开且非敏感的 `version`、`git_commit`、`build_time`；保留既有 `dry_run`，便于确认容器实际运行镜像。
+- Docker 构建支持同名 build args。部署时应传入当前提交和 UTC 构建时间；未传时返回默认版本或 `unknown`，不会改变服务行为。
+- 本地 `py_compile` 与 `unittest discover` 96/96 通过；待 PR 审核。部署后用 `GET /health` 核对提交号，异常时回滚到上一镜像即可。
+
 ## 🟡 PR 自动检查 · 两个 PR 已提交，待香蕉大王审核（2026-08-12·周子杰 Codex）
 
 - 主需求文档 revision 153 第五节把「PR 自动检查」列为 P1 待开发；本轮选定该项，不触达候选人、不修改飞书 Base、不读取生产配置。

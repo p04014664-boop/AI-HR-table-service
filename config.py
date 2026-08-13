@@ -22,6 +22,11 @@ def _kv(s):
 
 
 class Config:
+    # 构建元数据：仅用于 /health 核对线上实际镜像，不包含配置或密钥。
+    APP_VERSION = os.environ.get("APP_VERSION", "0.1.0")
+    GIT_COMMIT = os.environ.get("GIT_COMMIT", "unknown")
+    BUILD_TIME = os.environ.get("BUILD_TIME", "unknown")
+
     # 飞书应用身份（句子秒聘）—— 上线用这个，绝不用任何人的 CLI/登录
     FEISHU_APP_ID = os.environ.get("FEISHU_APP_ID", "")
     FEISHU_APP_SECRET = os.environ.get("FEISHU_APP_SECRET", "")
