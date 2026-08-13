@@ -40,12 +40,17 @@ python main.py          # 常驻轮询
 ## 部署（Docker，照宏佳触达服务的方式）
 
 ```bash
-docker build -t miaopin-table .
+docker build -t miaopin-table \
+  --build-arg APP_VERSION="0.1.0" \
+  --build-arg GIT_COMMIT="$(git rev-parse --short=12 HEAD)" \
+  --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" .
 docker run -d --name miaopin-table --restart unless-stopped \
   --env-file .env -v $(pwd)/data:/app/data miaopin-table
 ```
 
 `data/` 挂卷持久化幂等状态(state.json)，容器重建不丢。
+
+构建后访问 `GET /health` 可核对当前容器版本、提交号、构建时间和 `dry_run` 状态；接口不会返回密钥或表格配置。
 
 ## 切到真进度表
 

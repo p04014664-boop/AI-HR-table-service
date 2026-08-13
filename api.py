@@ -18,6 +18,18 @@ fs = Feishu()
 _CST = timezone(timedelta(hours=8))
 
 
+def health_payload():
+    """返回可公开的运行版本信息，不回显任何运行配置或密钥。"""
+    return {
+        "ok": True,
+        "service": "aihr-table",
+        "dry_run": cfg.DRY_RUN,
+        "version": cfg.APP_VERSION,
+        "git_commit": cfg.GIT_COMMIT,
+        "build_time": cfg.BUILD_TIME,
+    }
+
+
 def _cell(v):
     if isinstance(v, list):
         return " ".join((x.get("text") or x.get("name", "")) if isinstance(x, dict) else str(x) for x in v)
@@ -216,7 +228,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.rstrip("/") in ("", "/health"):
-            return self._send(200, {"ok": True, "service": "aihr-table", "dry_run": cfg.DRY_RUN})
+            return self._send(200, health_payload())
         if self.path.rstrip("/") == "/kb":
             try:
                 return self._send(200, {"ok": True, "kb": _load_kb()})

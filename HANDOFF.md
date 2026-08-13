@@ -6,6 +6,12 @@
 
 给接手同事/另一个工具。看这份 + `PRODUCT.md` + `README.md` 就能接。
 
+## 🟡 线上版本可见 · 待 PR 审核（2026-08-13·周子杰 Codex）
+
+- `/health` 新增公开且非敏感的 `version`、`git_commit`、`build_time`；保留既有 `dry_run`，便于确认容器实际运行镜像。
+- Docker 构建支持同名 build args。部署时应传入当前提交和 UTC 构建时间；未传时返回默认版本或 `unknown`，不会改变服务行为。
+- 本地 `py_compile` 与 `unittest discover` 96/96 通过；待 PR 审核。部署后用 `GET /health` 核对提交号，异常时回滚到上一镜像即可。
+
 ## 🔴 AI 初筛恢复为面评第一段 · 已真实验证，待玄玄验收（2026-07-30·Codex）
 
 - 李佳芮认可 AI 初筛价值；新面评固定顺序改为：一、AI 初筛（简历-岗位匹配）→ 二、笔试题 → 三、简历 → 四、面试评价。
